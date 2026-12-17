@@ -6,7 +6,7 @@ using SWFactory.Infrastructure.AgUI.Events;
 
 namespace SWFactory.CLI.Tests;
 
-public class AgUIConsoleRendererTests
+public class AgUIConsoleTests
 {
     [Theory]
     [InlineData("Orchestrating", "Orchestrating...")]
@@ -25,7 +25,7 @@ public class AgUIConsoleRendererTests
         })));
         using var output = new StringWriter();
 
-        CreateConsole(output).Write(state.BuildView(80, 24));
+        CreateConsole(output).Write(AgUIConsoleView.Build(state, 80, 24));
 
         var lines = output.ToString().ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
         var footerStart = lines.Length - 4;
@@ -56,7 +56,7 @@ public class AgUIConsoleRendererTests
         string RenderStatus()
         {
             using var output = new StringWriter();
-            CreateConsole(output).Write(state.BuildView(80, 24));
+            CreateConsole(output).Write(AgUIConsoleView.Build(state, 80, 24));
             var lines = output.ToString().ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
             var footerStart = lines.Length - 4;
             return lines[footerStart + 2].Trim('│', ' ');
@@ -69,7 +69,7 @@ public class AgUIConsoleRendererTests
         var id = Guid.NewGuid().ToString();
         var result = JsonSerializer.SerializeToElement(new { id, status = "NeedsInput", question = "Which project?" });
         using var output = new StringWriter();
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output), Environment.CurrentDirectory, new Clock());
+        var renderer = new ConsoleRenderer(CreateConsole(output), Environment.CurrentDirectory, new Clock(), interactive: false);
         var events = Stream(new AgUIRunStarted(id, id),
             new AgUICustomEvent("swfactory.phase", JsonSerializer.SerializeToElement(new
             {
@@ -79,7 +79,7 @@ public class AgUIConsoleRendererTests
             new AgUICustomEvent("swfactory.result", result),
             new AgUIRunFinished(id, id, new AgUIRunOutcome("cancelled")));
 
-        Assert.Equal(0, await renderer.RunAsync(events, interactive: false));
+        Assert.Equal(0, await RunRendererAsync(renderer, events));
         Assert.Contains("Which project?", output.ToString());
         Assert.Contains("NeedsInput", output.ToString());
         Assert.DoesNotContain("\"question\"", output.ToString());
@@ -115,6 +115,28 @@ public class AgUIConsoleRendererTests
         Assert.Equal("Writer: direct assignment", note.DisplayText);
     }
 
+    [Theory]
+    [InlineData("Selecting agents")]
+    [InlineData("Orchestrating")]
+    public async Task Plain_output_streams_pre_call_phases_even_when_the_dashboard_omits_them(string phase)
+    {
+        using var output = new StringWriter();
+        var renderer = new ConsoleRenderer(CreateConsole(output), Environment.CurrentDirectory, new Clock(), interactive: false);
+        var id = Guid.NewGuid().ToString();
+
+        var events = Stream(new AgUIRunStarted(id, id),
+            new AgUICustomEvent("swfactory.phase", JsonSerializer.SerializeToElement(new
+            {
+                phase = phase + "\0",
+                message = "[literal]\tEvaluating\r\ncurrent evidence."
+            })), new AgUIRunFinished(id, id, new AgUIRunOutcome("success")));
+        var exit = await RunRendererAsync(renderer, events);
+
+        Assert.Equal(0, exit);
+        Assert.Contains($"\n[{phase}] [literal]    Evaluating\ncurrent evidence.\n", output.ToString());
+        Assert.DoesNotContain('\0', output.ToString());
+    }
+
     [Fact]
     public void Phase_narration_with_a_missing_agent_value_leaves_agent_unchanged()
     {
@@ -148,7 +170,7 @@ public class AgUIConsoleRendererTests
         using var output = new StringWriter();
         var console = CreateConsole(output, width, height);
 
-        console.Write(state.BuildView(width, height));
+        console.Write(AgUIConsoleView.Build(state, width, height));
 
         var rendered = output.ToString();
         var header = rendered.Split('\n')[0];
@@ -186,7 +208,7 @@ public class AgUIConsoleRendererTests
         using var output = new StringWriter();
         var console = CreateConsole(output, ansi: true);
 
-        console.Write(state.BuildView(80, 24));
+        console.Write(AgUIConsoleView.Build(state, 80, 24));
 
         var rendered = output.ToString();
         Assert.Matches("\u001b\\[[0-9;]*(?:3[0-7]|38;[0-9;]+)m", rendered);
@@ -208,7 +230,7 @@ public class AgUIConsoleRendererTests
         var followUp = state.StartNextRun("Now test that");
         using var output = new StringWriter();
 
-        CreateConsole(output).Write(followUp.BuildView(80, 24));
+        CreateConsole(output).Write(AgUIConsoleView.Build(followUp, 80, 24));
 
         Assert.Contains("Create the client", output.ToString());
         Assert.Contains("Created the client.", output.ToString());
@@ -232,7 +254,7 @@ public class AgUIConsoleRendererTests
         }
 
         using var output = new StringWriter();
-        CreateConsole(output, width, height).Write(state.BuildView(width, height, prompt));
+        CreateConsole(output, width, height).Write(AgUIConsoleView.Build(state, width, height, prompt));
 
         var text = output.ToString();
         var lines = text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
@@ -261,7 +283,7 @@ public class AgUIConsoleRendererTests
     public void Empty_conversation_shows_a_centered_welcome_until_the_first_request(
         int width, int height, bool supportsUnicode)
     {
-        var state = new AgUIConsoleState(Environment.CurrentDirectory, new Clock(), supportsUnicode);
+        var state = new AgUIConsoleState(Environment.CurrentDirectory, new Clock());
         var initial = Render(state);
         var title = supportsUnicode ? "\U0001F3ED Welcome to SWFactory \U0001F44B" : "Welcome to SWFactory";
 
@@ -304,7 +326,8 @@ public class AgUIConsoleRendererTests
         string Render(AgUIConsoleState current)
         {
             using var output = new StringWriter();
-            CreateConsole(output, width, height).Write(current.BuildView(width, height, new ChatMessageEditor()));
+            CreateConsole(output, width, height).Write(AgUIConsoleView.Build(current, width, height,
+                new ChatMessageEditor(), supportsUnicode: supportsUnicode));
             return output.ToString();
         }
     }
@@ -337,8 +360,8 @@ public class AgUIConsoleRendererTests
             Step(false),
             new AgUIStepStarted("1: implement"),
             new AgUITextMessageStart("developer", "Implementer"),
-            new AgUITextMessageContent("developer", "Hello"),
-            new AgUITextMessageContent("developer", ", World!\n[brackets stay literal]"),
+            new AgUITextMessageContent("developer", "Hello\0"),
+            new AgUITextMessageContent("developer", ", World!\r\n[brackets stay literal]\tOK"),
             new AgUITextMessageEnd("developer"),
             Step(true),
             new AgUITextMessageStart("review", "QualityGate"),
@@ -347,14 +370,15 @@ public class AgUIConsoleRendererTests
             new AgUIRunFinished("thread", id.ToString(), new AgUIRunOutcome("success")) { Result = result }
         };
         using var output = new StringWriter();
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output), Environment.CurrentDirectory, new Clock());
+        var renderer = new ConsoleRenderer(CreateConsole(output), Environment.CurrentDirectory, new Clock(), interactive: false);
 
-        var exit = await renderer.RunAsync(Stream(events), interactive: false);
+        var exit = await RunRendererAsync(renderer, Stream(events));
 
         var text = output.ToString();
         Assert.Equal(0, exit);
         Assert.Contains("Hello, World!", text);
         Assert.Contains("[brackets stay literal]", text);
+        Assert.Contains("\n[brackets stay literal]    OK", text);
         Assert.Contains("Approved", text);
         Assert.Contains("Looks sound.", text);
         Assert.Contains("Completed", text);
@@ -362,17 +386,20 @@ public class AgUIConsoleRendererTests
         Assert.DoesNotContain("\"approved\"", text);
         Assert.DoesNotContain("FULL_RESULT_DATA", text);
         Assert.DoesNotContain('\u001b', text);
+        Assert.DoesNotContain('\0', text);
+        Assert.DoesNotContain('\r', text);
+        Assert.DoesNotContain('\t', text);
     }
 
     [Fact]
     public async Task Cancelled_review_does_not_dump_partial_JSON_or_report_success()
     {
         using var output = new StringWriter();
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output), Environment.CurrentDirectory, new Clock());
-        var exit = await renderer.RunAsync(Stream(
+        var renderer = new ConsoleRenderer(CreateConsole(output), Environment.CurrentDirectory, new Clock(), interactive: false);
+        var exit = await RunRendererAsync(renderer, Stream(
             Step(true), new AgUITextMessageStart("review", "QualityGate"),
             new AgUITextMessageContent("review", """{"approved":"""),
-            new AgUIRunError("Workflow cancelled.", "CANCELLED")), interactive: false);
+            new AgUIRunError("Workflow cancelled.", "CANCELLED")));
 
         Assert.Equal(130, exit);
         Assert.Contains("Cancelled", output.ToString());
@@ -397,34 +424,17 @@ public class AgUIConsoleRendererTests
         Assert.Contains($"{id:D}.json", state.ResultPath);
     }
 
-    [Fact]
-    public async Task Live_dashboard_refreshes_elapsed_time_while_waiting_for_more_events()
+    private static async Task<int> RunRendererAsync(ConsoleRenderer renderer, IAsyncEnumerable<AgUIEvent> updates)
     {
-        var clock = new Clock();
-        using var output = new StringWriter();
-        var console = CreateConsole(output, ansi: true);
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var renderer = new AgUIConsoleRenderer(console, Environment.CurrentDirectory, clock);
-        var running = renderer.RunAsync(Paused(), interactive: true);
-        clock.Advance(TimeSpan.FromSeconds(7));
-        try
+        await using (renderer)
         {
-            await Task.Delay(350);
-        }
-        finally
-        {
-            gate.SetResult();
-        }
-
-        Assert.Equal(130, await running.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Contains("00:00:07", output.ToString());
-        Assert.Contains("SWFactory", output.ToString());
-
-        async IAsyncEnumerable<AgUIEvent> Paused()
-        {
-            yield return new AgUIRunStarted("thread", Guid.NewGuid().ToString());
-            await gate.Task;
-            yield return new AgUIRunError("Stopped", "CANCELLED");
+            renderer.Setup(() => false, () => { });
+            await foreach (var update in updates)
+            {
+                renderer.DisplayEvent(update);
+            }
+            renderer.CompleteWorkOrder();
+            return renderer.ExitCode;
         }
     }
 

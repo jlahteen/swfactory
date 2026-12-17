@@ -73,11 +73,14 @@ public class SWFactoryRuntimeTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Composes_a_cancellable_AGUI_pipeline_without_calling_Azure(bool enableHistory, bool taskBased)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    public async Task Composes_a_cancellable_AGUI_pipeline_without_calling_Azure(
+        bool enableHistory, bool taskBased, bool clientBased)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"swfactory-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -94,8 +97,18 @@ public class SWFactoryRuntimeTests
                 workOrders, diagnostics, enableHistory);
             var updates = new List<AgUIEvent>();
             var workOrder = NewWorkOrder(directory);
+            var workOrderId = workOrder.Id;
 
-            if (taskBased)
+            if (clientBased)
+            {
+                await using var client = new SWFactoryClient(runtime);
+                await foreach (var update in client.SubmitWorkOrderAsync(workOrder, cancellation.Token))
+                {
+                    updates.Add(update);
+                }
+                Assert.False(client.IsBusy);
+            }
+            else if (taskBased)
             {
                 await runtime.StartAsync(workOrder, updates.Add, cancellation.Token);
             }
@@ -108,11 +121,46 @@ public class SWFactoryRuntimeTests
             }
 
             Assert.Equal("CANCELLED", Assert.IsType<AgUIRunError>(Assert.Single(updates)).Code);
-            var saved = await workOrders.FindAsync(workOrder.Id, CancellationToken.None);
+            var saved = await workOrders.FindAsync(workOrderId, CancellationToken.None);
             Assert.Equal(workOrder.Workspace, saved!.Workspace);
             Assert.Equal(WorkOrderStatus.Cancelled, saved.Status);
             Assert.Empty(diagnostics.ToString());
             runtime.ClearHistory();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Client_reports_cancellation_before_the_AGUI_adapter_starts()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"swfactory-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            WriteDefinition(directory, "TeamBuilder");
+            WriteDefinition(directory, "Orchestrator");
+            WriteDefinition(directory, "Writer");
+            using var diagnostics = new StringWriter();
+            using var cancellation = new CancellationTokenSource();
+            var runtime = new SWFactoryRuntime(Options(directory),
+                new JsonWorkflowRepository(Path.Combine(directory, "results")),
+                new JsonWorkOrderRepository(Path.Combine(directory, "orders")), diagnostics, enableHistory: true);
+            var updates = new List<AgUIEvent>();
+            await using var client = new SWFactoryClient(runtime);
+            cancellation.Cancel();
+
+            await foreach (var update in client.SubmitWorkOrderAsync(NewWorkOrder(directory), cancellation.Token))
+            {
+                updates.Add(update);
+            }
+
+            Assert.Equal("CANCELLED", Assert.IsType<AgUIRunError>(Assert.Single(updates)).Code);
+            Assert.False(client.IsBusy);
+            client.ResetContext();
+            Assert.Empty(diagnostics.ToString());
         }
         finally
         {
@@ -418,8 +466,15 @@ public class SWFactoryRuntimeTests
         }
     }
 
-    [Fact]
-    public async Task Task_based_observer_failure_is_reported_and_releases_the_execution_lease()
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task Observer_failure_is_reported_once_and_releases_the_execution_lease(
+        bool clientBased, bool cancellationFailure, bool matchingToken)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"swfactory-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -432,16 +487,38 @@ public class SWFactoryRuntimeTests
             var runtime = new SWFactoryRuntime(Options(directory),
                 new JsonWorkflowRepository(Path.Combine(directory, "results")), workOrders, TextWriter.Null);
             var workOrder = NewWorkOrder(directory);
-            var failure = new InvalidOperationException("Observer failed.");
+            Exception failure = cancellationFailure
+                ? new OperationCanceledException("Observer failed.", matchingToken ? cancellation.Token : default)
+                : new InvalidOperationException("Observer failed.");
+            var observed = 0;
+            void Observe(AgUIEvent update)
+            {
+                observed++;
+                throw failure;
+            }
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                runtime.StartAsync(workOrder, _ => throw failure, cancellation.Token));
+            await using var client = new SWFactoryClient(runtime);
+            var error = await Assert.ThrowsAnyAsync<Exception>(async () =>
+            {
+                if (!clientBased)
+                {
+                    await runtime.StartAsync(workOrder, Observe, cancellation.Token);
+                    return;
+                }
+
+                await foreach (var update in client.SubmitWorkOrderAsync(workOrder, cancellation.Token))
+                {
+                    Observe(update);
+                }
+            });
 
             Assert.Same(failure, error);
+            Assert.Equal(1, observed);
             runtime.ClearHistory();
-            await using var lease = await workOrders.AcquireExecutionAsync(workOrder.Id, CancellationToken.None);
+            var workOrderId = workOrder.Id;
+            await using var lease = await workOrders.AcquireExecutionAsync(workOrderId, CancellationToken.None);
             Assert.Equal(WorkOrderStatus.Cancelled,
-                (await workOrders.FindAsync(workOrder.Id, CancellationToken.None))!.Status);
+                (await workOrders.FindAsync(workOrderId, CancellationToken.None))!.Status);
         }
         finally
         {

@@ -1,12 +1,11 @@
 using System.Text.Json;
-using Spectre.Console.Rendering;
 using SWFactory.Domain;
 using SWFactory.Infrastructure.AgUI;
 using SWFactory.Infrastructure.AgUI.Events;
 
 namespace SWFactory.CLI.Rendering;
 
-public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock, bool supportsUnicode = true)
+public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock)
 {
     private readonly long started = clock.GetTimestamp();
     private readonly List<ChatMessage> messages = [];
@@ -17,6 +16,7 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock,
     public string RunId { get; private set; } = "-";
     public string Agent { get; private set; } = "-";
     public string Status { get; private set; } = "Ready";
+    public string? PhaseMessage { get; private set; }
     public string Step { get; private set; } = "Design workflow";
     public int Turn { get; private set; }
     public int? MaxTurns { get; private set; }
@@ -30,14 +30,14 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock,
 
     public AgUIConsoleState StartNextRun(string request)
     {
-        var next = new AgUIConsoleState(resultDirectory, clock, supportsUnicode);
+        var next = new AgUIConsoleState(resultDirectory, clock);
         next.messages.AddRange(messages.Where(message => message.Complete));
         if (Terminal)
         {
             next.AddCompletedMessage($"outcome:{RunId}", ProductInfo.Name, Summary());
         }
 
-        next.AddCompletedMessage($"request:{Guid.NewGuid():N}", "You", Clean(request));
+        next.AddCompletedMessage($"request:{Guid.NewGuid():N}", "You", ConsoleText.Clean(request));
         return next;
     }
 
@@ -70,7 +70,7 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock,
                 Status = reviewStep ? "Reviewing" : "Working...";
                 break;
             case AgUITextMessageContent text:
-                FindMessage(text.MessageId).Append(Clean(text.Delta));
+                FindMessage(text.MessageId).Append(ConsoleText.Clean(text.Delta));
                 Status = reviewStep ? "Reviewing" : "Streaming response";
                 break;
             case AgUITextMessageEnd end:
@@ -93,9 +93,6 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock,
         }
     }
 
-    public IRenderable BuildView(int width, int height, ChatMessageEditor? prompt = null, bool busy = false) =>
-        AgUIConsoleView.Build(this, width, height, prompt, busy, supportsUnicode);
-
     public string Summary() =>
         $"{Status} | Elapsed {Elapsed:c} | Run {RunId}" +
         (ResultPath is null ? "" : $"\nSaved result: {ResultPath}") +
@@ -103,18 +100,18 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock,
 
     private void ApplyPhase(JsonElement phase)
     {
-        var phaseName = Clean(phase.GetProperty("phase").GetString() ?? "");
+        var phaseName = ConsoleText.Clean(phase.GetProperty("phase").GetString() ?? "");
         Status = phaseName;
+        PhaseMessage = ConsoleText.Clean(phase.GetProperty("message").GetString() ?? "");
         if (phase.TryGetProperty("agent", out var agentProperty) &&
             agentProperty.ValueKind == JsonValueKind.String)
         {
-            Agent = Clean(agentProperty.GetString()!);
+            Agent = ConsoleText.Clean(agentProperty.GetString()!);
         }
 
         if (phaseName is not ("Selecting agents" or "Orchestrating"))
         {
-            AddCompletedMessage($"phase:{messages.Count}", Agent,
-                Clean(phase.GetProperty("message").GetString() ?? ""));
+            AddCompletedMessage($"phase:{messages.Count}", Agent, PhaseMessage);
         }
     }
 
@@ -144,7 +141,7 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock,
 
     private void ApplyRunError(AgUIRunError error)
     {
-        Error = $"{error.Code}: {Clean(error.Message)}";
+        Error = $"{error.Code}: {ConsoleText.Clean(error.Message)}";
         Status = error.Code == "CANCELLED" ? "Cancelled" : "Failed";
         ExitCode = error.Code == "CANCELLED" ? 130 : 1;
         Stop();
@@ -175,11 +172,6 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock,
     private ChatMessage FindMessage(string id) =>
         messages.LastOrDefault(message => message.Id == id)
         ?? throw new InvalidDataException($"Text arrived for an unknown message '{id}'.");
-
-    internal static string Clean(string text) =>
-        new string(text.ReplaceLineEndings("\n")
-            .Where(character => !char.IsControl(character) || character is '\n' or '\t').ToArray())
-            .Replace("\t", "    ", StringComparison.Ordinal);
 
     private static string RenderReview(string json)
     {

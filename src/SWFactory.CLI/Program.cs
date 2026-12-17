@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Configuration;
 using Spectre.Console;
-using SWFactory.CLI.Interaction;
 using SWFactory.CLI.Rendering;
 using SWFactory.Domain;
 using SWFactory.Domain.WorkOrders;
@@ -12,7 +11,7 @@ using SWFactory.Infrastructure.Composition;
 
 namespace SWFactory.CLI;
 
-internal static class Program
+public static class Program
 {
     private static async Task<int> Main(string[] args)
     {
@@ -69,10 +68,11 @@ internal static class Program
             var runtime = SWFactoryRuntime.FromConfiguration(configuration, diagnostics);
             return options.Command switch
             {
-                "interactive" => await EmptyStartAsync(runtime, options, cancellation.Token),
-                "--new-workorder" => await NewWorkOrderAsync(runtime, options, cancellation.Token),
+                "interactive" or "--new-workorder" or "--continue-workorder" =>
+                    await RunWorkOrderAsync(new SWFactoryClient(runtime),
+                        new ConsoleRenderer(AnsiConsole.Console, runtime.WorkflowResultDirectory,
+                            TimeProvider.System, interactiveSession), options, cancellation.Token),
                 "--show-workorder" => await ShowWorkOrderAsync(runtime, Guid.Parse(options.Value), cancellation.Token),
-                "--continue-workorder" => await ContinueWorkOrderAsync(runtime, options, cancellation.Token),
                 _ => throw new InvalidOperationException($"Unsupported command '{options.Command}'.")
             };
         }
@@ -93,64 +93,84 @@ internal static class Program
         }
     }
 
-    private static async Task<int> EmptyStartAsync(
-        SWFactoryRuntime runtime, CommandLineOptions options, CancellationToken cancellationToken)
+    public static async Task<int> RunWorkOrderAsync(
+        SWFactoryClient client, ConsoleRenderer renderer, CommandLineOptions options,
+        CancellationToken cancellationToken = default)
     {
-        if (!CanRunInteractive())
+        Guid? workOrderId = options.Command == "--continue-workorder" ? Guid.Parse(options.Value) : null;
+        int exitCode;
+        await using (renderer)
+        await using (client)
         {
-            throw new InvalidOperationException(
-                "Empty start requires terminal input/output and at least 45 columns by 14 rows. " +
-                "Use --new-workorder with --workspace for one-shot execution.");
-        }
-
-        var workspace = Path.GetFullPath(options.Workspace ?? Environment.CurrentDirectory);
-        if (!Directory.Exists(workspace))
-        {
-            throw new DirectoryNotFoundException($"Workspace directory '{workspace}' does not exist.");
-        }
-
-        WorkOrder? workOrder = null;
-        var session = new InteractiveChatSession(
-            AnsiConsole.Console, runtime.WorkflowResultDirectory, TimeProvider.System);
-        var exitCode = await session.RunAsync((message, onUpdate, token) =>
-        {
-            if (workOrder is not null)
+            if (options.Command == "interactive" && !renderer.IsInteractive)
             {
-                return runtime.ContinueAsync(workOrder.Id, message, onUpdate, token);
+                throw new InvalidOperationException(
+                    "Empty start requires terminal input/output and at least 45 columns by 14 rows. " +
+                    "Use --new-workorder with --workspace for one-shot execution.");
             }
 
-            var now = TimeProvider.System.GetUtcNow();
-            workOrder = new WorkOrder(Guid.NewGuid(), message, workspace, WorkOrderStatus.NotStarted, now, now);
-            return runtime.StartAsync(workOrder, onUpdate, token);
-        }, runtime.ClearHistory, cancellationToken);
+            var workspace = workOrderId is null ? Path.GetFullPath(options.Workspace ?? Environment.CurrentDirectory) : null;
+            if (workspace is not null && !Directory.Exists(workspace))
+            {
+                throw new DirectoryNotFoundException($"Workspace directory '{workspace}' does not exist.");
+            }
 
-        if (workOrder is not null)
+            var request = options.Command switch
+            {
+                "interactive" => null,
+                "--new-workorder" => options.Value,
+                _ => options.Message ?? "Continue work on this work order."
+            };
+            if (workOrderId is not null)
+            {
+                Console.WriteLine("Continuing with a new workflow execution; previous conversation history is not restored.");
+            }
+
+            renderer.Setup(client.Cancel, client.ResetContext);
+            try
+            {
+                while (request is not null || renderer.IsInteractive)
+                {
+                    request ??= await renderer.ReadRequestAsync(cancellationToken);
+                    if (request is null)
+                    {
+                        break;
+                    }
+
+                    renderer.BeginWorkOrder(request);
+                    IAsyncEnumerable<AgUIEvent> events;
+                    if (workOrderId is { } existingId)
+                    {
+                        events = client.ContinueWorkOrderAsync(existingId, request, cancellationToken);
+                    }
+                    else
+                    {
+                        var workOrder = WorkOrder.Create(request, workspace!);
+                        workOrderId = workOrder.Id;
+                        events = client.SubmitWorkOrderAsync(workOrder, cancellationToken);
+                    }
+
+                    await foreach (var update in events)
+                    {
+                        renderer.DisplayEvent(update);
+                    }
+                    renderer.CompleteWorkOrder();
+                    request = null;
+                }
+            }
+            catch (OperationCanceledException error) when (
+                cancellationToken.IsCancellationRequested && error.CancellationToken == cancellationToken)
+            {
+            }
+            exitCode = cancellationToken.IsCancellationRequested ? 130 : renderer.ExitCode;
+        }
+
+        if (workOrderId is { } id)
         {
-            Console.WriteLine($"Work order {workOrder.Id:D}");
+            Console.WriteLine($"Work order {id:D}");
         }
 
         return exitCode;
-    }
-
-    private static Task<int> NewWorkOrderAsync(
-        SWFactoryRuntime runtime, CommandLineOptions options, CancellationToken cancellationToken)
-    {
-        var now = TimeProvider.System.GetUtcNow();
-        var workOrder = new WorkOrder(Guid.NewGuid(), options.Value,
-            Path.GetFullPath(options.Workspace!), WorkOrderStatus.NotStarted, now, now);
-        return RunWorkOrderAsync(runtime, workOrder.Id, workOrder.Description,
-            token => runtime.StartAsync(workOrder, token),
-            (onUpdate, token) => runtime.StartAsync(workOrder, onUpdate, token), cancellationToken);
-    }
-
-    private static Task<int> ContinueWorkOrderAsync(
-        SWFactoryRuntime runtime, CommandLineOptions options, CancellationToken cancellationToken)
-    {
-        var workOrderId = Guid.Parse(options.Value);
-        Console.WriteLine("Continuing with a new workflow execution; previous conversation history is not restored.");
-        return RunWorkOrderAsync(runtime, workOrderId, options.Message ?? "Continue work on this work order.",
-            token => runtime.ContinueAsync(workOrderId, options.Message, token),
-            (onUpdate, token) => runtime.ContinueAsync(workOrderId, options.Message, onUpdate, token), cancellationToken);
     }
 
     private static async Task<int> ShowWorkOrderAsync(
@@ -181,33 +201,6 @@ internal static class Program
             Converters = { new JsonStringEnumConverter() }
         }));
         return 0;
-    }
-
-    private static Task<int> RunWorkOrderAsync(SWFactoryRuntime runtime, Guid workOrderId, string initialRequest,
-        Func<CancellationToken, IAsyncEnumerable<AgUIEvent>> initialRun,
-        Func<Action<AgUIEvent>, CancellationToken, Task> initialExecution, CancellationToken cancellationToken)
-    {
-        Console.WriteLine($"Work order {workOrderId:D}");
-        if (!CanRunInteractive())
-        {
-            var renderer = new AgUIConsoleRenderer(
-                AnsiConsole.Console, runtime.WorkflowResultDirectory, TimeProvider.System);
-            return renderer.RunAsync(initialRun(cancellationToken), interactive: false);
-        }
-
-        var session = new InteractiveChatSession(
-            AnsiConsole.Console, runtime.WorkflowResultDirectory, TimeProvider.System);
-        var first = true;
-        return session.RunAsync((message, onUpdate, token) =>
-        {
-            if (!first)
-            {
-                return runtime.ContinueAsync(workOrderId, message, onUpdate, token);
-            }
-
-            first = false;
-            return initialExecution(onUpdate, token);
-        }, runtime.ClearHistory, cancellationToken, initialRequest);
     }
 
     private static bool CanRunInteractive() =>

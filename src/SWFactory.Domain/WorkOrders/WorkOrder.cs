@@ -10,6 +10,12 @@ public sealed record WorkOrder(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt)
 {
+    public static WorkOrder Create(string description, string workspace, TimeProvider? clock = null)
+    {
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        return new WorkOrder(Guid.NewGuid(), description, workspace, WorkOrderStatus.NotStarted, now, now);
+    }
+
     [JsonPropertyName("RunIds")]
     public IReadOnlyList<Guid> WorkflowRunIds { get; init; } = [];
 }

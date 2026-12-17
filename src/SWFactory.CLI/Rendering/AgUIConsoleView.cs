@@ -4,7 +4,7 @@ using SWFactory.Domain;
 
 namespace SWFactory.CLI.Rendering;
 
-internal static class AgUIConsoleView
+public static class AgUIConsoleView
 {
     private const int HeaderHeight = 1;
     private const int FooterHeight = 4;
@@ -12,7 +12,8 @@ internal static class AgUIConsoleView
     private const int PanelBorderHeight = 2;
 
     public static IRenderable Build(
-        AgUIConsoleState state, int width, int height, ChatMessageEditor? prompt, bool busy, bool supportsUnicode)
+        AgUIConsoleState state, int width, int height, ChatMessageEditor? prompt = null,
+        bool busy = false, bool supportsUnicode = true)
     {
         var contentWidth = Math.Max(1, width - PanelHorizontalInsets);
         var footer = BuildFooter(state, contentWidth);
@@ -48,7 +49,7 @@ internal static class AgUIConsoleView
             ? "--:--:--"
             : $"{(int)state.Elapsed.TotalHours:00}:{state.Elapsed.Minutes:00}:{state.Elapsed.Seconds:00}";
         var metrics = $"Elapsed {elapsed}  Turns {state.Turn}  Agent ";
-        var agent = Clip(AgUIConsoleState.Clean(state.Agent).Replace('\n', ' '),
+        var agent = Clip(ConsoleText.Clean(state.Agent).Replace('\n', ' '),
             Math.Max(1, contentWidth - metrics.Length));
         var lines = new IRenderable[]
         {
@@ -71,7 +72,7 @@ internal static class AgUIConsoleView
 
     private static string FormatStatus(AgUIConsoleState state)
     {
-        var status = state.Status == "Discuss" ? "Discussing" : AgUIConsoleState.Clean(state.Status).Replace('\n', ' ');
+        var status = state.Status == "Discuss" ? "Discussing" : ConsoleText.Clean(state.Status).Replace('\n', ' ');
         if (status.Split(' ', 2)[0].EndsWith("ing", StringComparison.OrdinalIgnoreCase) &&
             !status.EndsWith("...", StringComparison.Ordinal))
         {
@@ -104,7 +105,7 @@ internal static class AgUIConsoleView
                 AddLines("");
             }
 
-            AddLines($"{AgUIConsoleState.Clean(message.Name)}:", new Style(Color.Cyan1, decoration: Decoration.Bold));
+            AddLines($"{ConsoleText.Clean(message.Name)}:", new Style(Color.Cyan1, decoration: Decoration.Bold));
             foreach (var line in message.DisplayText.Split('\n'))
             {
                 AddLines(line);
@@ -120,7 +121,7 @@ internal static class AgUIConsoleView
         if (state.Terminal && state.ResultPath is not null)
         {
             AddLines("");
-            AddLines($"Saved result: {AgUIConsoleState.Clean(state.ResultPath)}", new Style(Color.Grey));
+            AddLines($"Saved result: {ConsoleText.Clean(state.ResultPath)}", new Style(Color.Grey));
         }
 
         if (lines.Count == 0)

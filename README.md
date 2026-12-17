@@ -13,7 +13,7 @@ no command execution, automatic build/test, deployment, or human approval capabi
 - `SWFactory.Domain`: workspace-owning `WorkOrder`/`WorkOrderStatus` as the factory input, internal `WorkflowRequest`, graph-like `WorkflowDefinition` with structural validation, `WorkflowRunResult`, and timestamped turns.
 - `SWFactory.Application`: framework-independent WorkflowEngine, WorkflowOrchestrator, ChatSession, `WorkOrderTrackingRunner`, streaming updates, agent/planning ports, and persistence ports.
 - `SWFactory.Infrastructure`: Azure OpenAI-backed agent factory, AG-UI event adapter, JSON storage, and reusable factory composition.
-- `SWFactory.CLI`: configuration input, Spectre.Console rendering, commands, and terminal cancellation. `InteractiveChatSession` coordinates terminal interaction and task lifetimes; `AgUIConsoleState` stores presentation state, `AgUIConsoleView` builds the dashboard, and `AgUIConsoleRenderer` handles one-shot output.
+- `SWFactory.CLI`: configuration input, commands, and terminal presentation. `ConsoleRenderer` owns terminal setup, input, redraw, and restoration; its `DisplayEvent` applies AG-UI events. `AgUIConsoleState` projects events into presentation state without Spectre or terminal capabilities; `AgUIConsoleView` builds the dashboard. The internal `PlainConsoleRenderer` writes redirected output from that same state. Presentation shares text sanitization through `ConsoleText`.
 - `tests/`: focused tests for the inner layers and CLI rendering.
 
 Source files are grouped by responsibility: `Domain/Workflows`, `Domain/Planning`, `Domain/Agents`, and `Domain/WorkOrders`; `Application/Agents`, `Application/Workflows` (with `Workflows/Streaming`), and `Application/WorkOrders`; `Infrastructure/Agents`, `Infrastructure/Persistence`, `Infrastructure/Composition`, `Infrastructure/Diagnostics`, and `Infrastructure/AgUI` (with `AgUI/Events`). Each public model, interface, and service has its own file; tests follow the same feature folders. The namespace of every source file matches its folder path (e.g. `Domain/Workflows/*.cs` is `SWFactory.Domain.Workflows`); only files directly under a project's root (no subfolder) use the project's bare namespace. `Task` in `Domain/Planning` is why that namespace exists at all, to avoid colliding with async `Task` elsewhere.
@@ -38,11 +38,40 @@ dispose the event stream. Hosts observe updates and await the returned task inst
 advancing workflow enumerators themselves. Callbacks run synchronously, serially, in event
 order; they should be short, and UI hosts must synchronize access to shared presentation
 state. Callback failures propagate to the caller, with upstream streams disposed.
-The interactive CLI uses this task-based boundary and cancels and awaits active work on
-shutdown. This is in-process asynchronous execution, not a detached background service.
-The original streaming overloads remain available for one-shot consumers. A future web
-host can use the same runtime; keeping work alive after HTTP disconnection requires that
-host to own the task and cancellation rather than use the request's lifetime.
+UI hosts use `SWFactoryClient` over the runtime. `SubmitWorkOrderAsync(workOrder)` accepts
+an explicit new order, including its workspace, and returns an AG-UI event stream.
+`ContinueWorkOrderAsync(workOrderId, instructions)` reloads an existing order through
+the runtime; it never creates an order or accepts a replacement workspace.
+`WorkOrder.Create(description, workspace)` supplies initial identity/status/timestamps;
+typing a message does not implicitly create an order inside a session.
+
+The CLI execution path is deliberately direct:
+
+```csharp
+var workOrder = WorkOrder.Create(description, workspace);
+var events = client.SubmitWorkOrderAsync(workOrder, cancellationToken);
+await foreach (var update in events)
+{
+    renderer.DisplayEvent(update);
+}
+```
+
+The client owns in-process execution independently of stream consumption, buffers ordered
+events, and rejects overlapping operations and context resets while busy. `Cancel` requests
+cooperative cancellation; the reader still receives the terminal event. Stream EOF occurs
+only after producer cleanup. Disposing a partially read stream cancels and awaits its producer;
+disposing the client also cancels and waits, even if no reader was started. Unexpected
+failures propagate through the stream and disposal rather than becoming successful completion.
+`ResetContext` clears conversation history without changing any saved order or workspace.
+The existing workflow engine remains the only execution engine.
+
+Both CLI modes set up a `ConsoleRenderer`, submit or continue an order, and display events
+with `await foreach`. Interactive mode additionally reads requests from the renderer.
+It does not manage execution tasks or poll their completion.
+This is not a detached background service. The original task-based and streaming runtime
+overloads remain available. A future web host can expose these work-order operations and
+AG-UI events; an HTTP/SSE endpoint and React client are not implemented. Keeping work alive
+after disconnection requires the host to own the client and cancellation lifetime.
 The workspace belongs to the order, not to the runtime constructor. The runtime scopes
 tools to that workspace and derives internal workflow requests from it.
 The CLI has an explicit `Main`, separate option parsing and command handlers, and shared
