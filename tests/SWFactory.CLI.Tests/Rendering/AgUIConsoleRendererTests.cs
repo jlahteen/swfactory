@@ -245,7 +245,7 @@ public class AgUIConsoleRendererTests
         var promptStart = footerStart - 6;
         Assert.Contains("╭", lines[promptStart]);
         Assert.Contains("╰", lines[footerStart - 1]);
-        Assert.Contains("Enter: send", lines[footerStart - 2]);
+        Assert.Contains("Enter: Send", lines[footerStart - 2]);
         Assert.StartsWith("│", lines[footerStart - 2]);
         Assert.Equal(footerHeight, lines.Length - footerStart);
     }

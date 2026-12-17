@@ -64,9 +64,17 @@ public sealed class SWFactoryRuntime
         WorkOrder workOrder, CancellationToken cancellationToken = default) =>
         ExecuteAsync(workOrder, null, null, cancellationToken);
 
+    public Task StartAsync(
+        WorkOrder workOrder, Action<AgUIEvent> onUpdate, CancellationToken cancellationToken) =>
+        PublishAsync(StartAsync(workOrder, cancellationToken), onUpdate);
+
     public IAsyncEnumerable<AgUIEvent> ContinueAsync(
         Guid workOrderId, string? message = null, CancellationToken cancellationToken = default) =>
         ExecuteAsync(null, workOrderId, message, cancellationToken);
+
+    public Task ContinueAsync(
+        Guid workOrderId, string? message, Action<AgUIEvent> onUpdate, CancellationToken cancellationToken) =>
+        PublishAsync(ContinueAsync(workOrderId, message, cancellationToken), onUpdate);
 
     public async Task<WorkOrderDetails?> GetWorkOrderAsync(
         Guid workOrderId, CancellationToken cancellationToken = default)
@@ -103,6 +111,15 @@ public sealed class SWFactoryRuntime
         }
 
         session?.ClearHistory();
+    }
+
+    private static async Task PublishAsync(IAsyncEnumerable<AgUIEvent> updates, Action<AgUIEvent> onUpdate)
+    {
+        ArgumentNullException.ThrowIfNull(onUpdate);
+        await foreach (var update in updates.ConfigureAwait(false))
+        {
+            onUpdate(update);
+        }
     }
 
     private async IAsyncEnumerable<AgUIEvent> ExecuteAsync(

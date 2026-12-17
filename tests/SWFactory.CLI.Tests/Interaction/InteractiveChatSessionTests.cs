@@ -1,14 +1,16 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Spectre.Console;
 using Spectre.Console.Rendering;
+using SWFactory.CLI.Interaction;
 using SWFactory.CLI.Rendering;
 using SWFactory.Infrastructure.AgUI;
 using SWFactory.Infrastructure.AgUI.Events;
 
 namespace SWFactory.CLI.Tests;
 
-public class AgUIInteractiveRendererTests
+public class InteractiveChatSessionTests
 {
     [Theory]
     [InlineData(false, true)]
@@ -27,9 +29,9 @@ public class AgUIInteractiveRendererTests
             input.EnqueueRequest("/exit");
         }
 
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output, input, ansi), Environment.CurrentDirectory, TimeProvider.System);
+        var session = new InteractiveChatSession(CreateConsole(output, input, ansi), Environment.CurrentDirectory, TimeProvider.System);
 
-        var exit = await renderer.RunInteractiveAsync(
+        var exit = await RunSessionAsync(session,
             (_, _) => throw new InvalidOperationException("No workflow should start before a request is submitted."),
             () => { }).WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -55,12 +57,12 @@ public class AgUIInteractiveRendererTests
         using var output = new StringWriter();
         var input = new ScriptedInput();
         input.EnqueueRequest("first");
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
+        var session = new InteractiveChatSession(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
         var requests = new List<string>();
         var disposed = false;
         CancellationToken firstToken = default;
 
-        var exit = await renderer.RunInteractiveAsync((request, token) =>
+        var exit = await RunSessionAsync(session, (request, token) =>
         {
             requests.Add(request);
             Assert.False(token.IsCancellationRequested);
@@ -103,10 +105,10 @@ public class AgUIInteractiveRendererTests
     {
         using var output = new StringWriter();
         var input = new ScriptedInput();
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
+        var session = new InteractiveChatSession(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            renderer.RunInteractiveAsync((_, _) => asynchronous ? Fail() : throw new InvalidOperationException("Run failed."),
+            RunSessionAsync(session, (_, _) => asynchronous ? Fail() : throw new InvalidOperationException("Run failed."),
                 () => { }, initialRequest: "request"));
 
         Assert.Equal("Run failed.", error.Message);
@@ -126,11 +128,11 @@ public class AgUIInteractiveRendererTests
     {
         using var output = new StringWriter();
         var input = new ScriptedInput();
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
+        var session = new InteractiveChatSession(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
         var requests = new List<string>();
         var id = Guid.NewGuid().ToString();
 
-        var exit = await renderer.RunInteractiveAsync((request, _) =>
+        var exit = await RunSessionAsync(session, (request, _) =>
         {
             requests.Add(request);
             return new CompletedRun(
@@ -155,19 +157,19 @@ public class AgUIInteractiveRendererTests
     {
         using var output = new StringWriter();
         var input = new ScriptedInput();
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
+        var session = new InteractiveChatSession(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
         var requests = new List<string>();
         var active = false;
         var clears = 0;
         input.EnqueueRequest("first");
 
-        var exit = await renderer.RunInteractiveAsync(Run, () => clears++).WaitAsync(TimeSpan.FromSeconds(5));
+        var exit = await RunSessionAsync(session, Run, () => clears++).WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(0, exit);
         Assert.Equal(["first", "second"], requests);
         Assert.False(active);
         Assert.Equal(clearBetweenRuns ? 1 : 0, clears);
-        Assert.Contains("Enter: send", output.ToString());
+        Assert.Contains("Enter: Send", output.ToString());
         Assert.Contains("Completed", output.ToString());
 
         IAsyncEnumerable<AgUIEvent> Run(string request, CancellationToken token)
@@ -205,8 +207,8 @@ public class AgUIInteractiveRendererTests
         using var cancellation = new CancellationTokenSource();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var disposed = false;
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
-        var running = renderer.RunInteractiveAsync((_, token) => Run(token), () => { }, cancellation.Token);
+        var session = new InteractiveChatSession(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
+        var running = RunSessionAsync(session, (_, token) => Run(token), () => { }, cancellation.Token);
         try
         {
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -276,10 +278,10 @@ public class AgUIInteractiveRendererTests
         using var output = new StringWriter();
         var input = new ScriptedInput();
         input.EnqueueRequest("request");
-        var renderer = new AgUIConsoleRenderer(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
+        var session = new InteractiveChatSession(CreateConsole(output, input), Environment.CurrentDirectory, TimeProvider.System);
         var id = Guid.NewGuid().ToString();
 
-        var exit = await renderer.RunInteractiveAsync(Run, () => { }).WaitAsync(TimeSpan.FromSeconds(5));
+        var exit = await RunSessionAsync(session, Run, () => { }).WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(0, exit);
         var rendered = output.ToString();
@@ -320,6 +322,78 @@ public class AgUIInteractiveRendererTests
         }
     }
 
+    [Fact]
+    public async Task Shutdown_cancels_and_waits_for_the_execution_task_to_finish_cleanup()
+    {
+        using var output = new StringWriter();
+        using var cancellation = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new InteractiveChatSession(
+            CreateConsole(output, new ScriptedInput()), Environment.CurrentDirectory, TimeProvider.System);
+
+        var running = session.RunAsync(async (_, onUpdate, token) =>
+        {
+            onUpdate(new AgUIRunStarted("thread", Guid.NewGuid().ToString()));
+            started.SetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
+
+            cancelling.SetResult();
+            await releaseCleanup.Task;
+            onUpdate(new AgUIRunError("Workflow cancelled.", "CANCELLED"));
+        }, () => { }, cancellation.Token, initialRequest: "request");
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancellation.Cancel();
+            await cancelling.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(running.IsCompleted);
+        }
+        finally
+        {
+            cancellation.Cancel();
+            releaseCleanup.TrySetResult();
+            await running.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        Assert.Equal(130, await running);
+        Assert.Contains("Cancelled", output.ToString());
+        Assert.EndsWith("\u001b[?1049l", output.ToString());
+    }
+
+    [Fact]
+    public async Task Execution_task_without_a_terminal_update_is_rejected()
+    {
+        using var output = new StringWriter();
+        var session = new InteractiveChatSession(
+            CreateConsole(output, new ScriptedInput()), Environment.CurrentDirectory, TimeProvider.System);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            session.RunAsync((_, _, _) => Task.CompletedTask, () => { }, initialRequest: "request"));
+
+        Assert.Contains("without a terminal event", error.Message);
+        Assert.EndsWith("\u001b[?1049l", output.ToString());
+    }
+
+    private static Task<int> RunSessionAsync(
+        InteractiveChatSession session, Func<string, CancellationToken, IAsyncEnumerable<AgUIEvent>> run,
+        Action clearHistory, CancellationToken cancellationToken = default, string? initialRequest = null) =>
+        session.RunAsync(async (request, onUpdate, token) =>
+        {
+            await foreach (var update in run(request, token))
+            {
+                onUpdate(update);
+            }
+        }, clearHistory, cancellationToken, initialRequest);
+
     private static IAnsiConsole CreateConsole(StringWriter output, IAnsiConsoleInput input, bool ansi = true)
     {
         var console = AnsiConsole.Create(new AnsiConsoleSettings
@@ -336,7 +410,7 @@ public class AgUIInteractiveRendererTests
 
     private sealed class ScriptedInput : IAnsiConsoleInput
     {
-        private readonly Queue<ConsoleKeyInfo> keys = new();
+        private readonly ConcurrentQueue<ConsoleKeyInfo> keys = new();
 
         public void EnqueueControlC() =>
             keys.Enqueue(new ConsoleKeyInfo('\u0003', ConsoleKey.C, false, false, true));
@@ -351,7 +425,7 @@ public class AgUIInteractiveRendererTests
             keys.Enqueue(new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false));
         }
 
-        public bool IsKeyAvailable() => keys.Count > 0;
+        public bool IsKeyAvailable() => !keys.IsEmpty;
         public ConsoleKeyInfo? ReadKey(bool intercept) => keys.TryDequeue(out var key) ? key : null;
         public Task<ConsoleKeyInfo?> ReadKeyAsync(bool intercept, CancellationToken cancellationToken) =>
             Task.FromResult(ReadKey(intercept));

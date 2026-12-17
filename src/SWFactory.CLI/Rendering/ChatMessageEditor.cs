@@ -124,7 +124,7 @@ public sealed class ChatMessageEditor
             $"{(index == 0 ? "[cyan1]>[/]" : " ")} {text}")).ToList();
         var hint = Notice ?? (busy
             ? "Draft next message | Ctrl+C: cancel"
-            : "Enter: send | Shift+Enter: newline | /clear | Ctrl+C: exit");
+            : "Enter: Send | Ctrl+C: Exit | Shift+Enter: newline | /clear - Clear conversation");
         var hintWidth = Math.Max(1, width - 4);
         if (hint.Length > hintWidth)
         {

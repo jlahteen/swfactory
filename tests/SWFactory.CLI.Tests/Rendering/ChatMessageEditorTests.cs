@@ -6,7 +6,7 @@ namespace SWFactory.CLI.Tests;
 public class ChatMessageEditorTests
 {
     [Theory]
-    [InlineData(false, "Type your message...", "Enter: send")]
+    [InlineData(false, "Type your message...", "Enter: Send | Ctrl+C: Exit | Shift+Enter: newline | /clear - Clear conversation")]
     [InlineData(true, "Draft your next message...", "Ctrl+C: cancel")]
     public void Empty_input_shows_a_placeholder_and_hints_inside_the_three_line_box(
         bool busy, string placeholder, string hint)
@@ -19,9 +19,9 @@ public class ChatMessageEditorTests
             Ansi = AnsiSupport.No,
             ColorSystem = ColorSystemSupport.NoColors
         });
-        console.Profile.Width = 80;
+        console.Profile.Width = 100;
 
-        console.Write(editor.BuildView(80, busy));
+        console.Write(editor.BuildView(100, busy));
 
         var lines = output.ToString().ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
         Assert.Equal(6, lines.Length);
@@ -34,7 +34,7 @@ public class ChatMessageEditorTests
 
         Type(editor, "Hello");
         output.GetStringBuilder().Clear();
-        console.Write(editor.BuildView(80, busy));
+        console.Write(editor.BuildView(100, busy));
         Assert.DoesNotContain(placeholder, output.ToString());
         Assert.Contains("Hello", output.ToString());
         Assert.Equal("Hello", editor.Text);

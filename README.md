@@ -13,7 +13,7 @@ no command execution, automatic build/test, deployment, or human approval capabi
 - `SWFactory.Domain`: workspace-owning `WorkOrder`/`WorkOrderStatus` as the factory input, internal `WorkflowRequest`, graph-like `WorkflowDefinition` with structural validation, `WorkflowRunResult`, and timestamped turns.
 - `SWFactory.Application`: framework-independent WorkflowEngine, WorkflowOrchestrator, ChatSession, `WorkOrderTrackingRunner`, streaming updates, agent/planning ports, and persistence ports.
 - `SWFactory.Infrastructure`: Azure OpenAI-backed agent factory, AG-UI event adapter, JSON storage, and reusable factory composition.
-- `SWFactory.CLI`: configuration input, Spectre.Console rendering, commands, and terminal cancellation. Rendering separates AG-UI state (`AgUIConsoleState`), dashboard layout (`AgUIConsoleView`), and console I/O/session control (`AgUIConsoleRenderer`).
+- `SWFactory.CLI`: configuration input, Spectre.Console rendering, commands, and terminal cancellation. `InteractiveChatSession` coordinates terminal interaction and task lifetimes; `AgUIConsoleState` stores presentation state, `AgUIConsoleView` builds the dashboard, and `AgUIConsoleRenderer` handles one-shot output.
 - `tests/`: focused tests for the inner layers and CLI rendering.
 
 Source files are grouped by responsibility: `Domain/Workflows`, `Domain/Planning`, `Domain/Agents`, and `Domain/WorkOrders`; `Application/Agents`, `Application/Workflows` (with `Workflows/Streaming`), and `Application/WorkOrders`; `Infrastructure/Agents`, `Infrastructure/Persistence`, `Infrastructure/Composition`, `Infrastructure/Diagnostics`, and `Infrastructure/AgUI` (with `AgUI/Events`). Each public model, interface, and service has its own file; tests follow the same feature folders. The namespace of every source file matches its folder path (e.g. `Domain/Workflows/*.cs` is `SWFactory.Domain.Workflows`); only files directly under a project's root (no subfolder) use the project's bare namespace. `Task` in `Domain/Planning` is why that namespace exists at all, to avoid colliding with async `Task` elsewhere.
@@ -32,6 +32,17 @@ also creates the JSON repositories under `RunDirectory`; hosts may instead suppl
 The host supplies and owns the diagnostic writer.
 `StartAsync(WorkOrder)` accepts a new order, `ContinueAsync(id, message)` loads an existing
 order, and `GetWorkOrderAsync(id)` returns its status and recorded workflow results.
+The task-based overloads `StartAsync(workOrder, onUpdate, cancellationToken)` and
+`ContinueAsync(id, message, onUpdate, cancellationToken)` let the runtime consume and
+dispose the event stream. Hosts observe updates and await the returned task instead of
+advancing workflow enumerators themselves. Callbacks run synchronously, serially, in event
+order; they should be short, and UI hosts must synchronize access to shared presentation
+state. Callback failures propagate to the caller, with upstream streams disposed.
+The interactive CLI uses this task-based boundary and cancels and awaits active work on
+shutdown. This is in-process asynchronous execution, not a detached background service.
+The original streaming overloads remain available for one-shot consumers. A future web
+host can use the same runtime; keeping work alive after HTTP disconnection requires that
+host to own the task and cancellation rather than use the request's lifetime.
 The workspace belongs to the order, not to the runtime constructor. The runtime scopes
 tools to that workspace and derives internal workflow requests from it.
 The CLI has an explicit `Main`, separate option parsing and command handlers, and shared

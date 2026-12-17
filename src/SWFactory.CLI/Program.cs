@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Configuration;
 using Spectre.Console;
+using SWFactory.CLI.Interaction;
 using SWFactory.CLI.Rendering;
 using SWFactory.Domain;
 using SWFactory.Domain.WorkOrders;
@@ -109,18 +110,18 @@ internal static class Program
         }
 
         WorkOrder? workOrder = null;
-        var renderer = new AgUIConsoleRenderer(
+        var session = new InteractiveChatSession(
             AnsiConsole.Console, runtime.WorkflowResultDirectory, TimeProvider.System);
-        var exitCode = await renderer.RunInteractiveAsync((message, token) =>
+        var exitCode = await session.RunAsync((message, onUpdate, token) =>
         {
             if (workOrder is not null)
             {
-                return runtime.ContinueAsync(workOrder.Id, message, token);
+                return runtime.ContinueAsync(workOrder.Id, message, onUpdate, token);
             }
 
             var now = TimeProvider.System.GetUtcNow();
             workOrder = new WorkOrder(Guid.NewGuid(), message, workspace, WorkOrderStatus.NotStarted, now, now);
-            return runtime.StartAsync(workOrder, token);
+            return runtime.StartAsync(workOrder, onUpdate, token);
         }, runtime.ClearHistory, cancellationToken);
 
         if (workOrder is not null)
@@ -138,7 +139,8 @@ internal static class Program
         var workOrder = new WorkOrder(Guid.NewGuid(), options.Value,
             Path.GetFullPath(options.Workspace!), WorkOrderStatus.NotStarted, now, now);
         return RunWorkOrderAsync(runtime, workOrder.Id, workOrder.Description,
-            token => runtime.StartAsync(workOrder, token), cancellationToken);
+            token => runtime.StartAsync(workOrder, token),
+            (onUpdate, token) => runtime.StartAsync(workOrder, onUpdate, token), cancellationToken);
     }
 
     private static Task<int> ContinueWorkOrderAsync(
@@ -147,7 +149,8 @@ internal static class Program
         var workOrderId = Guid.Parse(options.Value);
         Console.WriteLine("Continuing with a new workflow execution; previous conversation history is not restored.");
         return RunWorkOrderAsync(runtime, workOrderId, options.Message ?? "Continue work on this work order.",
-            token => runtime.ContinueAsync(workOrderId, options.Message, token), cancellationToken);
+            token => runtime.ContinueAsync(workOrderId, options.Message, token),
+            (onUpdate, token) => runtime.ContinueAsync(workOrderId, options.Message, onUpdate, token), cancellationToken);
     }
 
     private static async Task<int> ShowWorkOrderAsync(
@@ -181,26 +184,29 @@ internal static class Program
     }
 
     private static Task<int> RunWorkOrderAsync(SWFactoryRuntime runtime, Guid workOrderId, string initialRequest,
-        Func<CancellationToken, IAsyncEnumerable<AgUIEvent>> initialRun, CancellationToken cancellationToken)
+        Func<CancellationToken, IAsyncEnumerable<AgUIEvent>> initialRun,
+        Func<Action<AgUIEvent>, CancellationToken, Task> initialExecution, CancellationToken cancellationToken)
     {
         Console.WriteLine($"Work order {workOrderId:D}");
-        var renderer = new AgUIConsoleRenderer(
-            AnsiConsole.Console, runtime.WorkflowResultDirectory, TimeProvider.System);
         if (!CanRunInteractive())
         {
+            var renderer = new AgUIConsoleRenderer(
+                AnsiConsole.Console, runtime.WorkflowResultDirectory, TimeProvider.System);
             return renderer.RunAsync(initialRun(cancellationToken), interactive: false);
         }
 
+        var session = new InteractiveChatSession(
+            AnsiConsole.Console, runtime.WorkflowResultDirectory, TimeProvider.System);
         var first = true;
-        return renderer.RunInteractiveAsync((message, token) =>
+        return session.RunAsync((message, onUpdate, token) =>
         {
             if (!first)
             {
-                return runtime.ContinueAsync(workOrderId, message, token);
+                return runtime.ContinueAsync(workOrderId, message, onUpdate, token);
             }
 
             first = false;
-            return initialRun(token);
+            return initialExecution(onUpdate, token);
         }, runtime.ClearHistory, cancellationToken, initialRequest);
     }
 

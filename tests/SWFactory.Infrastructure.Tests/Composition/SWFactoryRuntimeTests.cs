@@ -73,9 +73,11 @@ public class SWFactoryRuntimeTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Composes_a_cancellable_AGUI_pipeline_without_calling_Azure(bool enableHistory)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Composes_a_cancellable_AGUI_pipeline_without_calling_Azure(bool enableHistory, bool taskBased)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"swfactory-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -93,9 +95,16 @@ public class SWFactoryRuntimeTests
             var updates = new List<AgUIEvent>();
             var workOrder = NewWorkOrder(directory);
 
-            await foreach (var update in runtime.StartAsync(workOrder, cancellation.Token))
+            if (taskBased)
             {
-                updates.Add(update);
+                await runtime.StartAsync(workOrder, updates.Add, cancellation.Token);
+            }
+            else
+            {
+                await foreach (var update in runtime.StartAsync(workOrder, cancellation.Token))
+                {
+                    updates.Add(update);
+                }
             }
 
             Assert.Equal("CANCELLED", Assert.IsType<AgUIRunError>(Assert.Single(updates)).Code);
@@ -354,8 +363,10 @@ public class SWFactoryRuntimeTests
         }
     }
 
-    [Fact]
-    public async Task A_fresh_runtime_continues_the_saved_identity_workspace_and_run_lineage()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_fresh_runtime_continues_the_saved_identity_workspace_and_run_lineage(bool taskBased)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"swfactory-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -379,9 +390,16 @@ public class SWFactoryRuntimeTests
                 new CancellingRepository(repositoryDirectory, cancellation, cancelOnRead: true), TextWriter.Null);
             var updates = new List<AgUIEvent>();
 
-            await foreach (var update in runtime.ContinueAsync(workOrder.Id, "Use PostgreSQL", cancellation.Token))
+            if (taskBased)
             {
-                updates.Add(update);
+                await runtime.ContinueAsync(workOrder.Id, "Use PostgreSQL", updates.Add, cancellation.Token);
+            }
+            else
+            {
+                await foreach (var update in runtime.ContinueAsync(workOrder.Id, "Use PostgreSQL", cancellation.Token))
+                {
+                    updates.Add(update);
+                }
             }
 
             Assert.Equal("CANCELLED", Assert.IsType<AgUIRunError>(Assert.Single(updates)).Code);
@@ -393,6 +411,37 @@ public class SWFactoryRuntimeTests
             Assert.Equal([previousId], saved.WorkflowRunIds);
             Assert.Equal(WorkOrderStatus.Cancelled, saved.Status);
             Assert.Single(Directory.GetFiles(repositoryDirectory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Task_based_observer_failure_is_reported_and_releases_the_execution_lease()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"swfactory-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            WriteDefinition(directory, "TeamBuilder");
+            WriteDefinition(directory, "Orchestrator");
+            using var cancellation = new CancellationTokenSource();
+            var workOrders = new CancellingRepository(Path.Combine(directory, "orders"), cancellation);
+            var runtime = new SWFactoryRuntime(Options(directory),
+                new JsonWorkflowRepository(Path.Combine(directory, "results")), workOrders, TextWriter.Null);
+            var workOrder = NewWorkOrder(directory);
+            var failure = new InvalidOperationException("Observer failed.");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runtime.StartAsync(workOrder, _ => throw failure, cancellation.Token));
+
+            Assert.Same(failure, error);
+            runtime.ClearHistory();
+            await using var lease = await workOrders.AcquireExecutionAsync(workOrder.Id, CancellationToken.None);
+            Assert.Equal(WorkOrderStatus.Cancelled,
+                (await workOrders.FindAsync(workOrder.Id, CancellationToken.None))!.Status);
         }
         finally
         {
