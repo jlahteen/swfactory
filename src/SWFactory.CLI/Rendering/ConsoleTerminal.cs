@@ -5,15 +5,15 @@ using SWFactory.Infrastructure.AgUI.Events;
 
 namespace SWFactory.CLI.Rendering;
 
-public sealed class ConsoleRenderer(
+public sealed class ConsoleTerminal(
     IAnsiConsole console, string resultDirectory, TimeProvider clock, bool interactive = true) : IAsyncDisposable
 {
     private readonly Lock gate = new();
     private readonly ChatMessageEditor editor = new();
     private readonly Channel<string> requests = Channel.CreateUnbounded<string>();
     private readonly CancellationTokenSource shutdown = new();
-    private readonly PlainConsoleRenderer plain = new(console);
-    private AgUIConsoleState state = new(resultDirectory, clock);
+    private readonly ConsoleWriter writer = new(console);
+    private ConsoleState state = new(resultDirectory, clock);
     private Task rendering = Task.CompletedTask;
     private Func<bool>? cancelWorkOrder;
     private Action? resetContext;
@@ -80,7 +80,7 @@ public sealed class ConsoleRenderer(
             state.Apply(update);
             if (!interactive)
             {
-                plain.DisplayEvent(update, state);
+                writer.DisplayEvent(update, state);
             }
         }
     }
@@ -98,7 +98,7 @@ public sealed class ConsoleRenderer(
             editor.ClearNotice();
             if (!interactive)
             {
-                plain.WriteSummary(state);
+                writer.WriteSummary(state);
             }
         }
     }
@@ -177,7 +177,7 @@ public sealed class ConsoleRenderer(
     }
 
     private Spectre.Console.Rendering.IRenderable BuildView() =>
-        AgUIConsoleView.Build(state, console.Profile.Width, console.Profile.Height,
+        ConsoleDashboard.Build(state, console.Profile.Width, console.Profile.Height,
             editor, busy, console.Profile.Capabilities.Unicode);
 
     private void ReadKeys()
@@ -224,7 +224,7 @@ public sealed class ConsoleRenderer(
             if (request.Equals("/clear", StringComparison.OrdinalIgnoreCase))
             {
                 resetContext!();
-                state = new AgUIConsoleState(resultDirectory, clock);
+                state = new ConsoleState(resultDirectory, clock);
                 editor.SetNotice("History cleared; files unchanged.");
                 continue;
             }

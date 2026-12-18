@@ -11,13 +11,13 @@ using SWFactory.Infrastructure.Composition;
 
 namespace SWFactory.CLI.Tests;
 
-public class ConsoleRendererTests
+public class ConsoleTerminalTests
 {
     [Fact]
     public async Task Continuing_an_order_uses_its_id_and_instructions_without_creating_a_new_order()
     {
         using var output = new StringWriter();
-        var renderer = new ConsoleRenderer(CreateConsole(output, new ScriptedInput(), ansi: false),
+        var terminal = new ConsoleTerminal(CreateConsole(output, new ScriptedInput(), ansi: false),
             Environment.CurrentDirectory, TimeProvider.System, interactive: false);
         var workOrderId = Guid.NewGuid();
         var continued = false;
@@ -33,7 +33,7 @@ public class ConsoleRendererTests
                     [new AgUIRunFinished("thread", runId, new AgUIRunOutcome("success"))], () => { });
             }, () => { });
 
-        var exit = await Program.RunWorkOrderAsync(client, renderer,
+        var exit = await Program.RunWorkOrderAsync(client, terminal,
             new CommandLineOptions("--continue-workorder", workOrderId.ToString(), Message: "Add tests"));
 
         Assert.Equal(0, exit);
@@ -45,11 +45,11 @@ public class ConsoleRendererTests
     public async Task Disposing_the_renderer_ends_a_pending_input_read_and_restores_the_terminal()
     {
         using var output = new StringWriter();
-        var renderer = CreateRenderer(output, new ScriptedInput());
-        renderer.Setup(() => false, () => { });
-        var request = renderer.ReadRequestAsync();
+        var terminal = CreateTerminal(output, new ScriptedInput());
+        terminal.Setup(() => false, () => { });
+        var request = terminal.ReadRequestAsync();
 
-        await renderer.DisposeAsync();
+        await terminal.DisposeAsync();
 
         Assert.Null(await request.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.EndsWith("\u001b[?1049l", output.ToString());
@@ -72,9 +72,9 @@ public class ConsoleRendererTests
             input.EnqueueRequest("/exit");
         }
 
-        var session = CreateRenderer(output, input, ansi: ansi);
+        var terminal = CreateTerminal(output, input, ansi: ansi);
 
-        var exit = await RunSessionAsync(session,
+        var exit = await RunTerminalAsync(terminal,
             (_, _) => throw new InvalidOperationException("No workflow should start before a request is submitted."),
             () => { }).WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -100,12 +100,12 @@ public class ConsoleRendererTests
         using var output = new StringWriter();
         var input = new ScriptedInput();
         input.EnqueueRequest("first");
-        var session = CreateRenderer(output, input);
+        var terminal = CreateTerminal(output, input);
         var requests = new List<string>();
         var disposed = false;
         CancellationToken firstToken = default;
 
-        var exit = await RunSessionAsync(session, (request, token) =>
+        var exit = await RunTerminalAsync(terminal, (request, token) =>
         {
             requests.Add(request);
             Assert.False(token.IsCancellationRequested);
@@ -148,10 +148,10 @@ public class ConsoleRendererTests
     {
         using var output = new StringWriter();
         var input = new ScriptedInput();
-        var session = CreateRenderer(output, input);
+        var terminal = CreateTerminal(output, input);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            RunSessionAsync(session, (_, _) => asynchronous ? Fail() : throw new InvalidOperationException("Run failed."),
+            RunTerminalAsync(terminal, (_, _) => asynchronous ? Fail() : throw new InvalidOperationException("Run failed."),
                 () => { }, initialRequest: "request"));
 
         Assert.Equal("Run failed.", error.Message);
@@ -171,11 +171,11 @@ public class ConsoleRendererTests
     {
         using var output = new StringWriter();
         var input = new ScriptedInput();
-        var session = CreateRenderer(output, input);
+        var terminal = CreateTerminal(output, input);
         var requests = new List<string>();
         var id = Guid.NewGuid().ToString();
 
-        var exit = await RunSessionAsync(session, (request, _) =>
+        var exit = await RunTerminalAsync(terminal, (request, _) =>
         {
             requests.Add(request);
             return new CompletedRun(
@@ -200,13 +200,13 @@ public class ConsoleRendererTests
     {
         using var output = new StringWriter();
         var input = new ScriptedInput();
-        var session = CreateRenderer(output, input);
+        var terminal = CreateTerminal(output, input);
         var requests = new List<string>();
         var active = false;
         var clears = 0;
         input.EnqueueRequest("first");
 
-        var exit = await RunSessionAsync(session, Run, () => clears++).WaitAsync(TimeSpan.FromSeconds(5));
+        var exit = await RunTerminalAsync(terminal, Run, () => clears++).WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(0, exit);
         Assert.Equal(["first", "second"], requests);
@@ -250,8 +250,8 @@ public class ConsoleRendererTests
         using var cancellation = new CancellationTokenSource();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var disposed = false;
-        var session = CreateRenderer(output, input);
-        var running = RunSessionAsync(session, (_, token) => Run(token), () => { }, cancellation.Token);
+        var terminal = CreateTerminal(output, input);
+        var running = RunTerminalAsync(terminal, (_, token) => Run(token), () => { }, cancellation.Token);
         try
         {
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -294,7 +294,7 @@ public class ConsoleRendererTests
     {
         const string question = "Do you want net8.0 or net6.0?";
         var id = Guid.NewGuid().ToString();
-        var state = new AgUIConsoleState(Environment.CurrentDirectory, TimeProvider.System);
+        var state = new ConsoleState(Environment.CurrentDirectory, TimeProvider.System);
 
         state.Apply(new AgUICustomEvent("swfactory.phase", JsonSerializer.SerializeToElement(new
         {
@@ -321,10 +321,10 @@ public class ConsoleRendererTests
         using var output = new StringWriter();
         var input = new ScriptedInput();
         input.EnqueueRequest("request");
-        var session = CreateRenderer(output, input);
+        var terminal = CreateTerminal(output, input);
         var id = Guid.NewGuid().ToString();
 
-        var exit = await RunSessionAsync(session, Run, () => { }).WaitAsync(TimeSpan.FromSeconds(5));
+        var exit = await RunTerminalAsync(terminal, Run, () => { }).WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(0, exit);
         var rendered = output.ToString();
@@ -373,9 +373,9 @@ public class ConsoleRendererTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var session = CreateRenderer(output, new ScriptedInput());
+        var terminal = CreateTerminal(output, new ScriptedInput());
 
-        var running = RunSessionAsync(session, (_, token) => Run(token),
+        var running = RunTerminalAsync(terminal, (_, token) => Run(token),
             () => { }, cancellation.Token, initialRequest: "request");
 
         try
@@ -421,8 +421,8 @@ public class ConsoleRendererTests
         using var output = new StringWriter();
         var input = new ScriptedInput();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var session = CreateRenderer(output, input, clock);
-        var running = RunSessionAsync(session, (_, _) => Paused(), () => { }, initialRequest: "request");
+        var terminal = CreateTerminal(output, input, clock);
+        var running = RunTerminalAsync(terminal, (_, _) => Paused(), () => { }, initialRequest: "request");
         clock.Advance(TimeSpan.FromSeconds(7));
         try
         {
@@ -452,12 +452,12 @@ public class ConsoleRendererTests
         }
     }
 
-    private static Task<int> RunSessionAsync(
-        ConsoleRenderer renderer, Func<string, CancellationToken, IAsyncEnumerable<AgUIEvent>> run,
+    private static Task<int> RunTerminalAsync(
+        ConsoleTerminal terminal, Func<string, CancellationToken, IAsyncEnumerable<AgUIEvent>> run,
         Action clearHistory, CancellationToken cancellationToken = default, string? initialRequest = null) =>
         Program.RunWorkOrderAsync(new SWFactoryClient(
             (workOrder, token) => run(workOrder.Description, token),
-            (_, message, token) => run(message!, token), clearHistory), renderer,
+            (_, message, token) => run(message!, token), clearHistory), terminal,
             new CommandLineOptions(initialRequest is null ? "interactive" : "--new-workorder",
                 initialRequest ?? "", Environment.CurrentDirectory), cancellationToken);
 
@@ -469,13 +469,13 @@ public class ConsoleRendererTests
         public void Advance(TimeSpan duration) => Interlocked.Add(ref ticks, duration.Ticks);
     }
 
-    private static ConsoleRenderer CreateRenderer(
+    private static ConsoleTerminal CreateTerminal(
         StringWriter output, ScriptedInput input, TimeProvider? clock = null, bool ansi = true)
     {
-        var renderer = new ConsoleRenderer(CreateConsole(output, input, ansi),
+        var terminal = new ConsoleTerminal(CreateConsole(output, input, ansi),
             Environment.CurrentDirectory, clock ?? TimeProvider.System);
-        input.CanSubmit = () => !renderer.IsBusy;
-        return renderer;
+        input.CanSubmit = () => !terminal.IsBusy;
+        return terminal;
     }
 
     private static IAnsiConsole CreateConsole(StringWriter output, IAnsiConsoleInput input, bool ansi = true)

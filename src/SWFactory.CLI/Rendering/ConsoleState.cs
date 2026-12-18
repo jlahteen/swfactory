@@ -5,7 +5,7 @@ using SWFactory.Infrastructure.AgUI.Events;
 
 namespace SWFactory.CLI.Rendering;
 
-public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock)
+public sealed class ConsoleState(string resultDirectory, TimeProvider clock)
 {
     private readonly long started = clock.GetTimestamp();
     private readonly List<ChatMessage> messages = [];
@@ -28,9 +28,9 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock)
     public TimeSpan Elapsed => finishedElapsed ?? clock.GetElapsedTime(started);
     public TimeSpan QuietTime => Elapsed - lastActivity;
 
-    public AgUIConsoleState StartNextRun(string request)
+    public ConsoleState StartNextRun(string request)
     {
-        var next = new AgUIConsoleState(resultDirectory, clock);
+        var next = new ConsoleState(resultDirectory, clock);
         next.messages.AddRange(messages.Where(message => message.Complete));
         if (Terminal)
         {

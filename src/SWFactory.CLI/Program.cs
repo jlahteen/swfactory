@@ -69,7 +69,7 @@ public static class Program
             {
                 "interactive" or "--new-workorder" or "--continue-workorder" =>
                     await RunWorkOrderAsync(new SWFactoryClient(runtime),
-                        new ConsoleRenderer(AnsiConsole.Console, runtime.WorkflowResultDirectory,
+                        new ConsoleTerminal(AnsiConsole.Console, runtime.WorkflowResultDirectory,
                             TimeProvider.System, interactiveSession), options, cancellation.Token),
                 "--show-workorder" => await ShowWorkOrderAsync(runtime, Guid.Parse(options.Value), cancellation.Token),
                 _ => throw new InvalidOperationException($"Unsupported command '{options.Command}'.")
@@ -93,15 +93,15 @@ public static class Program
     }
 
     public static async Task<int> RunWorkOrderAsync(
-        SWFactoryClient client, ConsoleRenderer renderer, CommandLineOptions options,
+        SWFactoryClient client, ConsoleTerminal terminal, CommandLineOptions options,
         CancellationToken cancellationToken = default)
     {
         Guid? workOrderId = options.Command == "--continue-workorder" ? Guid.Parse(options.Value) : null;
         int exitCode;
-        await using (renderer)
+        await using (terminal)
         await using (client)
         {
-            if (options.Command == "interactive" && !renderer.IsInteractive)
+            if (options.Command == "interactive" && !terminal.IsInteractive)
             {
                 throw new InvalidOperationException(
                     "Empty start requires terminal input/output and at least 45 columns by 14 rows. " +
@@ -123,18 +123,18 @@ public static class Program
                 "--new-workorder" => options.Value,
                 _ => options.Message ?? "Continue work on this work order."
             };
-            renderer.Setup(client.Cancel, client.ResetContext);
+            terminal.Setup(client.Cancel, client.ResetContext);
             try
             {
-                while (request is not null || renderer.IsInteractive)
+                while (request is not null || terminal.IsInteractive)
                 {
-                    request ??= await renderer.ReadRequestAsync(cancellationToken);
+                    request ??= await terminal.ReadRequestAsync(cancellationToken);
                     if (request is null)
                     {
                         break;
                     }
 
-                    renderer.BeginWorkOrder(request);
+                    terminal.BeginWorkOrder(request);
                     IAsyncEnumerable<AgUIEvent> events;
                     if (workOrderId is { } existingId)
                     {
@@ -149,9 +149,9 @@ public static class Program
 
                     await foreach (var update in events)
                     {
-                        renderer.DisplayEvent(update);
+                        terminal.DisplayEvent(update);
                     }
-                    renderer.CompleteWorkOrder();
+                    terminal.CompleteWorkOrder();
                     request = null;
                 }
             }
@@ -159,7 +159,7 @@ public static class Program
                 cancellationToken.IsCancellationRequested && error.CancellationToken == cancellationToken)
             {
             }
-            exitCode = cancellationToken.IsCancellationRequested ? 130 : renderer.ExitCode;
+            exitCode = cancellationToken.IsCancellationRequested ? 130 : terminal.ExitCode;
         }
 
         if (workOrderId.HasValue)

@@ -5,3 +5,5 @@ runs/
 repositories/
 testdata/
 .scratch/
+/memo.txt
+/hours.txt

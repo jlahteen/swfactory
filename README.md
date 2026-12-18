@@ -13,7 +13,7 @@ no command execution, automatic build/test, deployment, or human approval capabi
 - `SWFactory.Domain`: workspace-owning `WorkOrder`/`WorkOrderStatus` as the factory input, internal `WorkflowRequest`, graph-like `WorkflowDefinition` with structural validation, `WorkflowRunResult`, and timestamped turns.
 - `SWFactory.Application`: framework-independent WorkflowEngine, WorkflowOrchestrator, ChatSession, `WorkOrderTrackingRunner`, streaming updates, agent/planning ports, and persistence ports.
 - `SWFactory.Infrastructure`: Azure OpenAI-backed agent factory, AG-UI event adapter, JSON storage, and reusable factory composition.
-- `SWFactory.CLI`: configuration input, commands, and terminal presentation. `ConsoleRenderer` owns terminal setup, input, redraw, and restoration; its `DisplayEvent` applies AG-UI events. `AgUIConsoleState` projects events into presentation state without Spectre or terminal capabilities; `AgUIConsoleView` builds the dashboard. The internal `PlainConsoleRenderer` writes redirected output from that same state. Presentation shares text sanitization through `ConsoleText`.
+- `SWFactory.CLI`: configuration input, commands, and terminal presentation. `ConsoleTerminal` owns terminal setup, input, redraw, and restoration; its `DisplayEvent` applies AG-UI events. `ConsoleState` projects events into presentation state without Spectre or terminal capabilities; `ConsoleDashboard` builds the dashboard. The internal `ConsoleWriter` writes redirected output from that same state. Presentation shares text sanitization through `ConsoleText`.
 - `tests/`: focused tests for the inner layers and CLI rendering.
 
 Source files are grouped by responsibility: `Domain/Workflows`, `Domain/Planning`, `Domain/Agents`, and `Domain/WorkOrders`; `Application/Agents`, `Application/Workflows` (with `Workflows/Streaming`), and `Application/WorkOrders`; `Infrastructure/Agents`, `Infrastructure/Persistence`, `Infrastructure/Composition`, `Infrastructure/Diagnostics`, and `Infrastructure/AgUI` (with `AgUI/Events`). Each public model, interface, and service has its own file; tests follow the same feature folders. The namespace of every source file matches its folder path (e.g. `Domain/Workflows/*.cs` is `SWFactory.Domain.Workflows`); only files directly under a project's root (no subfolder) use the project's bare namespace. `Task` in `Domain/Planning` is why that namespace exists at all, to avoid colliding with async `Task` elsewhere.
@@ -65,7 +65,7 @@ failures propagate through the stream and disposal rather than becoming successf
 `ResetContext` clears conversation history without changing any saved order or workspace.
 The existing workflow engine remains the only execution engine.
 
-Both CLI modes set up a `ConsoleRenderer`, submit or continue an order, and display events
+Both CLI modes set up a `ConsoleTerminal`, submit or continue an order, and display events
 with `await foreach`. Interactive mode additionally reads requests from the renderer.
 It does not manage execution tasks or poll their completion.
 This is not a detached background service. The original task-based and streaming runtime

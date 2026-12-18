@@ -4,9 +4,9 @@ using SWFactory.Infrastructure.AgUI.Events;
 
 namespace SWFactory.CLI.Rendering;
 
-internal sealed class PlainConsoleRenderer(IAnsiConsole console)
+internal sealed class ConsoleWriter(IAnsiConsole console)
 {
-    public void WriteSummary(AgUIConsoleState state) => Write($"\n{state.Summary()}\n");
+    public void WriteSummary(ConsoleState state) => Write($"\n{state.Summary()}\n");
 
     private void Write(string text)
     {
@@ -14,7 +14,7 @@ internal sealed class PlainConsoleRenderer(IAnsiConsole console)
         console.Profile.Out.Writer.Flush();
     }
 
-    public void DisplayEvent(AgUIEvent update, AgUIConsoleState state)
+    public void DisplayEvent(AgUIEvent update, ConsoleState state)
     {
         switch (update)
         {

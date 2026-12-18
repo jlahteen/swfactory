@@ -4,7 +4,7 @@ using SWFactory.Domain;
 
 namespace SWFactory.CLI.Rendering;
 
-public static class AgUIConsoleView
+public static class ConsoleDashboard
 {
     private const int HeaderHeight = 1;
     private const int FooterHeight = 4;
@@ -12,7 +12,7 @@ public static class AgUIConsoleView
     private const int PanelBorderHeight = 2;
 
     public static IRenderable Build(
-        AgUIConsoleState state, int width, int height, ChatMessageEditor? prompt = null,
+        ConsoleState state, int width, int height, ChatMessageEditor? prompt = null,
         bool busy = false, bool supportsUnicode = true)
     {
         var contentWidth = Math.Max(1, width - PanelHorizontalInsets);
@@ -43,7 +43,7 @@ public static class AgUIConsoleView
             new Style(Color.White, new Color(48, 55, 85), Decoration.Bold));
     }
 
-    private static IRenderable BuildFooter(AgUIConsoleState state, int contentWidth)
+    private static IRenderable BuildFooter(ConsoleState state, int contentWidth)
     {
         var elapsed = state.Status == "Ready"
             ? "--:--:--"
@@ -62,7 +62,7 @@ public static class AgUIConsoleView
             .Border(BoxBorder.Rounded).BorderStyle(new Style(Color.Grey)).Expand();
     }
 
-    private static Color GetStatusColor(AgUIConsoleState state) => state.Status switch
+    private static Color GetStatusColor(ConsoleState state) => state.Status switch
     {
         "Failed" => Color.Red,
         "Completed" or "Finished" when state.Terminal => Color.Green,
@@ -70,7 +70,7 @@ public static class AgUIConsoleView
         _ => Color.Cyan1
     };
 
-    private static string FormatStatus(AgUIConsoleState state)
+    private static string FormatStatus(ConsoleState state)
     {
         var status = state.Status == "Discuss" ? "Discussing" : ConsoleText.Clean(state.Status).Replace('\n', ' ');
         if (status.Split(' ', 2)[0].EndsWith("ing", StringComparison.OrdinalIgnoreCase) &&
@@ -90,7 +90,7 @@ public static class AgUIConsoleView
     }
 
     private static IRenderable BuildConversation(
-        AgUIConsoleState state, int width, int lineCount, bool supportsUnicode)
+        ConsoleState state, int width, int lineCount, bool supportsUnicode)
     {
         if (state.Messages.Count == 0 && state.Status == "Ready" && !state.Terminal)
         {
