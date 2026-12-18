@@ -95,7 +95,6 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock)
 
     public string Summary() =>
         $"{Status} | Elapsed {Elapsed:c} | Run {RunId}" +
-        (ResultPath is null ? "" : $"\nSaved result: {ResultPath}") +
         (Error is null ? "" : $"\n{Error}");
 
     private void ApplyPhase(JsonElement phase)

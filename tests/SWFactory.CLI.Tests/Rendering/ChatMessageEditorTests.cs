@@ -6,6 +6,25 @@ namespace SWFactory.CLI.Tests;
 public class ChatMessageEditorTests
 {
     [Theory]
+    [InlineData(false, "Type your message...")]
+    [InlineData(true, "Draft your next message...")]
+    public void Empty_placeholder_is_grey_when_idle_or_working(bool busy, string placeholder)
+    {
+        using var output = new StringWriter();
+        var console = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(output),
+            Ansi = AnsiSupport.Yes,
+            ColorSystem = ColorSystemSupport.Standard
+        });
+        console.Profile.Width = 100;
+
+        console.Write(new ChatMessageEditor().BuildView(100, busy));
+
+        Assert.Contains($"\u001b[90m{placeholder}", output.ToString());
+    }
+
+    [Theory]
     [InlineData(false, "Type your message...", "Enter: Send | Ctrl+C: Exit | Shift+Enter: newline | /clear - Clear conversation")]
     [InlineData(true, "Draft your next message...", "Ctrl+C: cancel")]
     public void Empty_input_shows_a_placeholder_and_hints_inside_the_three_line_box(

@@ -34,9 +34,8 @@ public static class Program
         {
             options = CommandLineOptions.ParseOptions(args);
         }
-        catch (ArgumentException exception)
+        catch (ArgumentException)
         {
-            Console.Error.WriteLine(exception.Message);
             Console.Error.WriteLine(CommandLineOptions.Usage);
             return 2;
         }
@@ -109,7 +108,10 @@ public static class Program
                     "Use --new-workorder with --workspace for one-shot execution.");
             }
 
-            var workspace = workOrderId is null ? Path.GetFullPath(options.Workspace ?? Environment.CurrentDirectory) : null;
+            var workspace = workOrderId is null
+                ? Path.GetFullPath(options.Workspace
+                    ?? throw new ArgumentException("Starting a new work order requires --workspace."))
+                : null;
             if (workspace is not null && !Directory.Exists(workspace))
             {
                 throw new DirectoryNotFoundException($"Workspace directory '{workspace}' does not exist.");
@@ -121,11 +123,6 @@ public static class Program
                 "--new-workorder" => options.Value,
                 _ => options.Message ?? "Continue work on this work order."
             };
-            if (workOrderId is not null)
-            {
-                Console.WriteLine("Continuing with a new workflow execution; previous conversation history is not restored.");
-            }
-
             renderer.Setup(client.Cancel, client.ResetContext);
             try
             {
@@ -165,9 +162,9 @@ public static class Program
             exitCode = cancellationToken.IsCancellationRequested ? 130 : renderer.ExitCode;
         }
 
-        if (workOrderId is { } id)
+        if (workOrderId.HasValue)
         {
-            Console.WriteLine($"Work order {id:D}");
+            Console.WriteLine($"Work order {workOrderId.Value:D}");
         }
 
         return exitCode;

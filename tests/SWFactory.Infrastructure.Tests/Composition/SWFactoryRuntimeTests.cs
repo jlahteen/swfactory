@@ -181,6 +181,41 @@ public class SWFactoryRuntimeTests
         File.WriteAllText(Path.Combine(directory, $"{role}.yml"), $"role: {role}\ninstructions: Handle requests.\n");
 
     [Fact]
+    public async Task FromConfiguration_loads_workorders_from_the_configured_repositories_directory()
+    {
+        var agentDirectory = Path.Combine(AppContext.BaseDirectory, "Agents");
+        ResetAgentDirectory(agentDirectory);
+        var directory = Path.Combine(Path.GetTempPath(), $"swfactory-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            WriteDefinition(agentDirectory, "TeamBuilder");
+            WriteDefinition(agentDirectory, "Orchestrator");
+            var workOrder = NewWorkOrder(directory);
+            await new JsonWorkOrderRepository(Path.Combine(directory, "workorders"))
+                .SaveAsync(workOrder, CancellationToken.None);
+            var configuration = BuildConfiguration(new Dictionary<string, string?>
+            {
+                ["Workflow:MaximumTurns"] = "6",
+                ["RepositoriesDirectory"] = directory
+            });
+            var runtime = SWFactoryRuntime.FromConfiguration(configuration, TextWriter.Null);
+
+            var details = await runtime.GetWorkOrderAsync(workOrder.Id);
+
+            Assert.NotNull(details);
+            Assert.Equal(workOrder.Id, details.WorkOrder.Id);
+            Assert.Equal(workOrder.Workspace, details.WorkOrder.Workspace);
+            Assert.Equal(Path.Combine(directory, "workflows"), runtime.WorkflowResultDirectory);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+            Directory.Delete(agentDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task FromConfiguration_composes_a_runtime_using_the_default_agent_directory_convention()
     {
         var agentDirectory = Path.Combine(AppContext.BaseDirectory, "Agents");

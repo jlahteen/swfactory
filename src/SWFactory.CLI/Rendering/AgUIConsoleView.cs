@@ -118,12 +118,6 @@ public static class AgUIConsoleView
             AddLines(state.Error, new Style(Color.Red, decoration: Decoration.Bold));
         }
 
-        if (state.Terminal && state.ResultPath is not null)
-        {
-            AddLines("");
-            AddLines($"Saved result: {ConsoleText.Clean(state.ResultPath)}", new Style(Color.Grey));
-        }
-
         if (lines.Count == 0)
         {
             AddLines("Waiting for agent responses. Silent model or tool work may take time.",

@@ -2,4 +2,6 @@
 **/obj/
 .vs/
 runs/
+repositories/
+testdata/
 .scratch/

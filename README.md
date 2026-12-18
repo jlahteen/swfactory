@@ -28,7 +28,7 @@ registry, AG-UI adapter, and redacted diagnostic logging. Hosts supply
 `Workflow:MaximumTurns`/`MaximumDecisions`/`MaximumDiscussionTurns`/`MaximumTotalTurns`,
 with the agent directory defaulting to an `Agents` folder next to the executable) to let
 Infrastructure own that translation instead of the host. The configuration-based overload
-also creates the JSON repositories under `RunDirectory`; hosts may instead supply repositories.
+also creates the JSON repositories under `RepositoriesDirectory`; hosts may instead supply repositories.
 The host supplies and owns the diagnostic writer.
 `StartAsync(WorkOrder)` accepts a new order, `ContinueAsync(id, message)` loads an existing
 order, and `GetWorkOrderAsync(id)` returns its status and recorded workflow results.
@@ -206,8 +206,8 @@ Review responses are buffered until validated and displayed as `Approved` or
 `Changes requested` plus feedback, rather than raw JSON. Display metadata comes from the
 AG-UI `CUSTOM` event `swfactory.step`; the renderer does not recognize hard-coded agent roles.
 Execution does not print raw workflow/result JSON; it ends with status, duration, workflow
-run ID, and the saved-result path. Use `--show-workorder` to inspect the order and its results.
-In interactive mode, the saved-result path appears in the conversation when a run finishes.
+run ID. Saved-result paths are not displayed in the conversation or summaries.
+Use `--show-workorder` to inspect the order and its results.
 Redirected output, non-interactive terminals, and terminals smaller than 45 columns by
 14 rows use a plain-text conversation and summary without live redraws.
 The protocol result uses camel-case property names and string enum values; existing
@@ -246,7 +246,8 @@ Requires .NET 10 and an Azure OpenAI chat deployment. Set `AzureOpenAI:Endpoint`
 
 ```powershell
 $env:AzureOpenAI__ApiKey = "<your-key>"
-dotnet run --project src\SWFactory.CLI
+New-Item -ItemType Directory -Force -Path testdata\workspaces\example-project
+dotnet run --project src\SWFactory.CLI -- --workspace "testdata\workspaces\example-project"
 dotnet run --project src\SWFactory.CLI -- --workspace "C:\path\to\existing-workspace"
 dotnet run --project src\SWFactory.CLI -- --new-workorder "Add an audit trail to the order API" --workspace "C:\path\to\existing-workspace"
 dotnet run --project src\SWFactory.CLI -- --show-workorder "<work-order-guid>"
@@ -258,8 +259,17 @@ dotnet test SWFactory.sln
 
 The workspace must already exist. The CLI resolves it to an absolute path on the new
 `WorkOrder`; the runtime supplies it to internal workflow requests and workspace-scoped
-tools. Launching `swfactory` without a command opens an empty interactive prompt, using
-the current directory by default; `swfactory --workspace "directory"` overrides it.
+tools. Launching `swfactory --workspace "directory"` without a work-order command opens
+an empty interactive prompt. Starting without an explicit workspace is rejected; the CLI
+never defaults to the current directory.
+
+For local experiments, the supplied CLI configuration stores repositories in
+`testdata\repositories`, alongside disposable workspaces in `testdata\workspaces`.
+The entire `testdata` directory is Git-ignored. These paths are relative to the working
+directory; launch from the repository root for this layout. A workspace must still be
+selected explicitly. Other hosts can choose different paths; the runtime's unconfigured
+repository-directory fallback remains `repositories`.
+
 No work order is created or executed until the first request is submitted. Follow-ups
 continue that same order, and its ID is printed when leaving the interactive view.
 Empty start requires an interactive terminal; redirected or undersized terminals receive
@@ -345,7 +355,12 @@ description, and dependencies. Task dependencies refer to tasks in the same plan
 subtask dependencies refer to siblings. IDs must be unique and dependencies acyclic.
 The plan also records validation intentions and risks; they do not mean validation ran.
 
-Workflow results are stored as JSON in the configured `RunDirectory`'s `workflows` subdirectory (default `runs/workflows` relative to the working directory). Earlier results without `Status` cannot be loaded as completed runs. Earlier standalone plan and collaboration runs are unsupported. Keep this directory private: requests, workflows and discussion may contain sensitive project information. The API key is never written to results. Never add keys to `appsettings.json`.
+Workflow results are stored as JSON in the configured `RepositoriesDirectory`'s `workflows` subdirectory (default `repositories/workflows` relative to the working directory). Earlier results without `Status` cannot be loaded as completed runs. Earlier standalone plan and collaboration runs are unsupported. Keep this directory private: requests, workflows and discussion may contain sensitive project information. The API key is never written to results. Never add keys to `appsettings.json`.
+
+The former `RunDirectory` setting is replaced by `RepositoriesDirectory`. To retain existing
+data, move the contents of the old storage directory into the new one and rename its
+`orders` subdirectory to `workorders`. No documents or execution identifiers need changing.
+Storage migration is manual, not performed automatically at startup.
 
 A `WorkOrder` represents the higher-level unit of work the factory was asked to do; it can
 span multiple workflow runs (for example, follow-up prompts in an interactive session all
@@ -361,8 +376,8 @@ stream; JSON storage uses an exclusive, automatically released lock file so sepa
 processes cannot execute the same order concurrently. Each continuation reloads the saved
 order under that lease to preserve runs added by other hosts. A stale `InProgress` order
 is rejected explicitly; crash/checkpoint recovery is not implemented. Orders are
-stored as JSON in the `RunDirectory`'s `orders` subdirectory (default `runs/orders`),
-alongside and independent of the `workflows` subdirectory. `--show-workorder "<id>"` asks
+stored as JSON in the `RepositoriesDirectory`'s `workorders` subdirectory (default `repositories/workorders`),
+alongside and independent of the `workflows` subdirectory. `--show-workorder "<workOrderId>"` asks
 the runtime for the order and its workflow results, reporting absent run documents
 explicitly in `MissingWorkflowRunIds` (for example, failure before the first checkpoint).
 Code uses `WorkflowRunResult` and `WorkflowRunId`; AG-UI retains its required `runId`

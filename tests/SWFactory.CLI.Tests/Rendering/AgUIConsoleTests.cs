@@ -8,6 +8,29 @@ namespace SWFactory.CLI.Tests;
 
 public class AgUIConsoleTests
 {
+    [Fact]
+    public void Saved_result_paths_are_not_shown_after_completion_or_in_follow_up_history()
+    {
+        var state = new AgUIConsoleState(Environment.CurrentDirectory, new Clock());
+        var workflowRunId = Guid.NewGuid();
+        state.Apply(new AgUIRunFinished("thread", workflowRunId.ToString(), new AgUIRunOutcome("success"))
+        {
+            Result = JsonSerializer.SerializeToElement(new { id = workflowRunId, status = "Completed" })
+        });
+
+        foreach (var current in new[] { state, state.StartNextRun("Now add tests") })
+        {
+            using var output = new StringWriter();
+            CreateConsole(output).Write(AgUIConsoleView.Build(current, 100, 24));
+
+            Assert.DoesNotContain("Saved result:", output.ToString());
+            Assert.DoesNotContain(".json", output.ToString());
+            Assert.DoesNotContain("Saved result:", current.Summary());
+        }
+
+        Assert.NotNull(state.ResultPath);
+    }
+
     [Theory]
     [InlineData("Orchestrating", "Orchestrating...")]
     [InlineData("Discuss", "Discussing...")]
@@ -382,7 +405,8 @@ public class AgUIConsoleTests
         Assert.Contains("Approved", text);
         Assert.Contains("Looks sound.", text);
         Assert.Contains("Completed", text);
-        Assert.Contains($"{id:D}.json", text);
+        Assert.DoesNotContain("Saved result:", text);
+        Assert.DoesNotContain($"{id:D}.json", text);
         Assert.DoesNotContain("\"approved\"", text);
         Assert.DoesNotContain("FULL_RESULT_DATA", text);
         Assert.DoesNotContain('\u001b', text);

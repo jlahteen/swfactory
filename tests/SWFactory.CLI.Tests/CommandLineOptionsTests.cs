@@ -3,14 +3,10 @@ namespace SWFactory.CLI.Tests;
 public class CommandLineOptionsTests
 {
     [Fact]
-    public void No_arguments_opens_an_empty_interactive_start_with_the_default_workspace()
+    public void No_arguments_is_rejected_instead_of_using_the_current_directory()
     {
-        var options = CommandLineOptions.ParseOptions([]);
-
-        Assert.Equal("interactive", options.Command);
-        Assert.Empty(options.Value);
-        Assert.Null(options.Workspace);
-        Assert.Null(options.Message);
+        var error = Assert.Throws<ArgumentException>(() => CommandLineOptions.ParseOptions([]));
+        Assert.Contains("--workspace", error.Message);
     }
 
     [Fact]
@@ -40,11 +36,11 @@ public class CommandLineOptionsTests
     [InlineData("--continue-workorder")]
     public void Parses_existing_order_commands_without_a_workspace(string command)
     {
-        var id = Guid.NewGuid().ToString();
-        var options = CommandLineOptions.ParseOptions([command, id]);
+        var workOrderId = Guid.NewGuid().ToString();
+        var options = CommandLineOptions.ParseOptions([command, workOrderId]);
 
         Assert.Equal(command, options.Command);
-        Assert.Equal(id, options.Value);
+        Assert.Equal(workOrderId, options.Value);
         Assert.Null(options.Workspace);
     }
 
@@ -61,6 +57,7 @@ public class CommandLineOptionsTests
     [InlineData("--message", "orphan message")]
     [InlineData("--workspace", "workspace", "--message", "orphan message")]
     [InlineData("--workspace")]
+    [InlineData("--workspace", " ")]
     [InlineData("--new-workorder", "Change")]
     [InlineData("--new-workorder", "Change", "--workspace")]
     [InlineData("--new-workorder", " ", "--workspace", "workspace")]

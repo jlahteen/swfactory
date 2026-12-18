@@ -223,10 +223,10 @@ public sealed class SWFactoryRuntime
     public static SWFactoryRuntime FromConfiguration(
         IConfiguration configuration, TextWriter diagnostics, bool enableHistory = true)
     {
-        var directory = configuration["RunDirectory"] ?? "runs";
+        var directory = configuration["RepositoriesDirectory"] ?? "repositories";
         var resultDirectory = Path.Combine(directory, "workflows");
         var runtime = FromConfiguration(configuration, new JsonWorkflowRepository(resultDirectory),
-            new JsonWorkOrderRepository(Path.Combine(directory, "orders")), diagnostics, enableHistory);
+            new JsonWorkOrderRepository(Path.Combine(directory, "workorders")), diagnostics, enableHistory);
         runtime.workflowResultDirectory = resultDirectory;
         return runtime;
     }

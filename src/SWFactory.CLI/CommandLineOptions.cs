@@ -1,11 +1,21 @@
+using SWFactory.Domain;
+
 namespace SWFactory.CLI;
 
 public sealed record CommandLineOptions(string Command, string Value, string? Workspace = null, string? Message = null)
 {
-    public const string Usage =
-        "Usage: swfactory [--workspace \"directory\"] | " +
-        "--new-workorder \"description\" --workspace \"directory\" | " +
-        "--show-workorder \"id\" | --continue-workorder \"id\" [--message \"follow-up\"] | --help";
+    public const string Usage = $"""
+
+        ** {ProductInfo.Name} v{ProductInfo.Version} **
+
+        Usage:
+          swfactory --workspace "directory"
+          swfactory --new-workorder "description" --workspace "directory"
+          swfactory --show-workorder "workOrderId"
+          swfactory --continue-workorder "workOrderId" [--message "follow-up"]
+          swfactory --help
+
+        """;
 
     public static CommandLineOptions ParseOptions(string[] args)
     {
@@ -40,7 +50,8 @@ public sealed record CommandLineOptions(string Command, string Value, string? Wo
             option is "--new-workorder" or "--show-workorder" or "--continue-workorder").ToArray();
         if (commands.Length == 0 && !values.ContainsKey("--message"))
         {
-            return new CommandLineOptions("interactive", "", values.GetValueOrDefault("--workspace"));
+            return new CommandLineOptions("interactive", "", values.GetValueOrDefault("--workspace")
+                ?? throw new ArgumentException("Interactive start requires --workspace."));
         }
 
         if (commands.Length != 1)
@@ -67,7 +78,8 @@ public sealed record CommandLineOptions(string Command, string Value, string? Wo
             throw new ArgumentException("--message is only valid with --continue-workorder.");
         }
 
-        if (command != "--new-workorder" && (!Guid.TryParse(value, out var id) || id == Guid.Empty))
+        if (command != "--new-workorder" &&
+            (!Guid.TryParse(value, out var workOrderId) || workOrderId == Guid.Empty))
         {
             throw new ArgumentException("The work-order ID must be a non-empty GUID.");
         }

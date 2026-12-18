@@ -117,7 +117,7 @@ public sealed class ChatMessageEditor
 
         if (Text.Length == 0)
         {
-            visible[0] += busy ? "[silver]Draft your next message...[/]" : "[grey]Type your message...[/]";
+            visible[0] += $"[grey]{(busy ? "Draft your next message..." : "Type your message...")}[/]";
         }
 
         var rows = visible.Select((text, index) => (IRenderable)new Markup(
