@@ -201,7 +201,7 @@ public class AgUIConsoleTests
         Assert.Equal((width - "SWFactory".Length) / 2, header.IndexOf("SWFactory", StringComparison.Ordinal));
         Assert.DoesNotContain("Conversation", rendered.Split('\n')[1]);
         Assert.DoesNotContain("AGENT STREAM", rendered);
-        Assert.DoesNotContain(state.RunId, rendered);
+        Assert.DoesNotContain(state.WorkflowRunId, rendered);
         Assert.Contains("SWFactory", rendered);
         Assert.Contains("00:00:42", rendered);
         Assert.Contains("Elapsed 00:00:42  Turns 1  Agent", rendered);
@@ -249,7 +249,7 @@ public class AgUIConsoleTests
         state.Apply(new AgUITextMessageStart("message", "Implementer"));
         state.Apply(new AgUITextMessageContent("message", "Created the client."));
         state.Apply(new AgUITextMessageEnd("message"));
-        state.Apply(new AgUIRunFinished("thread", state.RunId, new AgUIRunOutcome("success")));
+        state.Apply(new AgUIRunFinished("thread", state.WorkflowRunId, new AgUIRunOutcome("success")));
         var followUp = state.StartNextRun("Now test that");
         using var output = new StringWriter();
 

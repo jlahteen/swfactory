@@ -13,7 +13,7 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock)
     private bool reviewStep;
     private TimeSpan lastActivity;
 
-    public string RunId { get; private set; } = "-";
+    public string WorkflowRunId { get; private set; } = "-";
     public string Agent { get; private set; } = "-";
     public string Status { get; private set; } = "Ready";
     public string? PhaseMessage { get; private set; }
@@ -34,7 +34,7 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock)
         next.messages.AddRange(messages.Where(message => message.Complete));
         if (Terminal)
         {
-            next.AddCompletedMessage($"outcome:{RunId}", ProductInfo.Name, Summary());
+            next.AddCompletedMessage($"outcome:{WorkflowRunId}", ProductInfo.Name, Summary());
         }
 
         next.AddCompletedMessage($"request:{Guid.NewGuid():N}", "You", ConsoleText.Clean(request));
@@ -50,7 +50,7 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock)
                 ApplyPhase(phase.Value);
                 break;
             case AgUIRunStarted run:
-                RunId = run.RunId;
+                WorkflowRunId = run.RunId;
                 Status = "Designing workflow";
                 break;
             case AgUICustomEvent { Name: "swfactory.step" } step:
@@ -94,7 +94,7 @@ public sealed class AgUIConsoleState(string resultDirectory, TimeProvider clock)
     }
 
     public string Summary() =>
-        $"{Status} | Elapsed {Elapsed:c} | Run {RunId}" +
+        $"{Status} | Elapsed {Elapsed:c} | Run {WorkflowRunId}" +
         (Error is null ? "" : $"\n{Error}");
 
     private void ApplyPhase(JsonElement phase)

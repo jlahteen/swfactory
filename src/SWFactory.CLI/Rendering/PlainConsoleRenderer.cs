@@ -22,7 +22,7 @@ internal sealed class PlainConsoleRenderer(IAnsiConsole console)
                 Write($"\n[{state.Status}] {state.PhaseMessage}\n");
                 break;
             case AgUIRunStarted:
-                Write($"Run {state.RunId}\n");
+                Write($"Run {state.WorkflowRunId}\n");
                 break;
             case AgUIStepStarted:
                 Write($"\n[{state.Step}]\n");
